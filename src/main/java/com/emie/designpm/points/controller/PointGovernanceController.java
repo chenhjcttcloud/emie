@@ -5,6 +5,7 @@ import com.emie.designpm.points.service.MonthlyPointArchiveService;
 import com.emie.designpm.points.service.PoPointsService;
 import com.emie.designpm.points.service.PointAppealService;
 import com.emie.designpm.points.service.PointManualAdjustmentService;
+import com.emie.designpm.points.service.SubTaskManualAdjustmentService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
 import org.springframework.http.*;
@@ -17,13 +18,19 @@ public class PointGovernanceController {
     private final PoPointsService po;
     private final MonthlyPointArchiveService archives;
     private final PointManualAdjustmentService manual;
+    private final SubTaskManualAdjustmentService subTaskAdjustments;
 
     public PointGovernanceController(
-            PointAppealService a, PoPointsService p, MonthlyPointArchiveService m, PointManualAdjustmentService h) {
+            PointAppealService a,
+            PoPointsService p,
+            MonthlyPointArchiveService m,
+            PointManualAdjustmentService h,
+            SubTaskManualAdjustmentService subTaskAdjustments) {
         appeals = a;
         po = p;
         archives = m;
         manual = h;
+        this.subTaskAdjustments = subTaskAdjustments;
     }
 
     @GetMapping("/appeals")
@@ -58,6 +65,17 @@ public class PointGovernanceController {
     public ResponseEntity<?> manualAdjustment(@RequestBody Map<String, Object> b, HttpServletRequest r) {
         return call(
                 () -> manual.adjust(string(b, "userId"), doubleValue(b, "points"), string(b, "reason"), session(r)));
+    }
+
+    @GetMapping("/sub-tasks/{taskId}/manual-adjustments")
+    public ResponseEntity<?> subTaskAdjustmentCandidates(@PathVariable Long taskId, HttpServletRequest r) {
+        return call(() -> subTaskAdjustments.candidates(taskId, session(r)));
+    }
+
+    @PutMapping("/sub-tasks/{taskId}/manual-adjustments/{adjustmentId}")
+    public ResponseEntity<?> linkSubTaskAdjustment(
+            @PathVariable Long taskId, @PathVariable Long adjustmentId, HttpServletRequest r) {
+        return call(() -> subTaskAdjustments.link(taskId, adjustmentId, session(r)));
     }
 
     @PostMapping("/po/projects")

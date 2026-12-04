@@ -204,6 +204,37 @@ async function setConfiguredModel(model) {
   await control.fill(model);
 }
 
+async function assertDeleteDiscoverable(profileId, label) {
+  const originalViewport = page.viewportSize();
+  try {
+    for (const viewport of [originalViewport, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await page.locator('#businessAssistantProfile').selectOption('server');
+      await page.locator('#businessAssistantProfile').selectOption(profileId);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const geometry = await page.evaluate(() => {
+        const container = document.getElementById('businessAssistantConfig');
+        const buttons = [...container.querySelectorAll('[data-assistant-action="config-delete"]')];
+        const button = buttons[0], bounds = container.getBoundingClientRect(), rect = button?.getBoundingClientRect();
+        const clip = { left: bounds.left + container.clientLeft, top: bounds.top + container.clientTop,
+          right: bounds.left + container.clientLeft + container.clientWidth, bottom: bounds.top + container.clientTop + container.clientHeight };
+        return { count: buttons.length, inLibrary: !!button?.closest('.business-assistant-model-library'), scrollTop: container.scrollTop,
+          button: rect && { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }, clip };
+      });
+      assert.equal(geometry.count, 1, `${label}: one delete action`);
+      assert.equal(geometry.inLibrary, true, `${label}: delete is next to the model picker`);
+      assert.equal(geometry.scrollTop, 0, `${label}: selecting a saved profile starts at the top`);
+      const { button, clip } = geometry;
+      assert.ok(button?.width > 0 && button.height > 0 && button.left >= clip.left - 1 && button.top >= clip.top - 1 && button.right <= clip.right + 1 && button.bottom <= clip.bottom + 1,
+        `${label}: delete fully visible without scrolling at ${viewport.width}x${viewport.height}: ${JSON.stringify(geometry)}`);
+      if (label === 'active custom profile' && viewport.width === 390) await page.screenshot({ path: '/tmp/emie-business-assistant-model-delete-ui.png', fullPage: true });
+    }
+  } finally {
+    await page.setViewportSize(originalViewport);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+}
+
 try {
   await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.EMIE?.modules?.businessAssistant && window.EMIE?.modules?.coreUi);
@@ -411,6 +442,7 @@ try {
   assert.equal(await page.locator('.business-assistant-server-profile input[name="apiKey"]').isDisabled(), true);
   await page.locator('[data-assistant-action="config-new"]').click();
   await page.locator('#businessAssistantConfigForm').waitFor();
+  assert.equal(await page.locator('[data-assistant-action="config-delete"]').count(), 0, 'unsaved model cannot be deleted');
   assert.equal(await page.locator('#businessAssistantModelAdvanced').evaluate(element => element.open), false);
   assert.equal(await page.locator('#businessAssistantConfigForm button[name="save"]').isDisabled(), true);
   const savesBeforeDiscovery = saves.length;
@@ -437,6 +469,7 @@ try {
   assert.match(await page.locator('.business-assistant-active-model').innerText(), /服务器 Kimi/);
   const savedProfileId = await page.locator('#businessAssistantProfile').inputValue();
   assert.notEqual(savedProfileId, 'server');
+  await assertDeleteDiscoverable(savedProfileId, 'inactive custom profile');
   await setConfiguredModel('deepseek-reasoner');
   await page.locator('#businessAssistantConfigForm button[name="save"]').click();
   await page.getByText('模型配置已保存，当前使用模型未改变。', { exact: true }).waitFor();
@@ -451,6 +484,7 @@ try {
   await page.getByText('已切换当前模型，全体成员下一次提问生效。', { exact: true }).waitFor();
   assert.deepEqual(saves.at(-1), { operation: 'activate', profileId: savedProfileId });
   assert.match(await page.locator('#businessAssistantModel').innerText(), /deepseek/i);
+  await assertDeleteDiscoverable(savedProfileId, 'active custom profile');
   assert.equal(await page.locator('.business-assistant-upload').evaluate(element => element.hidden), true, 'text-only model does not accept image understanding uploads');
   await page.locator('[data-assistant-action="config-back"]').click();
   await fileDrag('dragenter'); await fileDrag('drop');

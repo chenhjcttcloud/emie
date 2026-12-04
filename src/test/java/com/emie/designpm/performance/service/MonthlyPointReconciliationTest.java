@@ -48,7 +48,7 @@ class MonthlyPointReconciliationTest {
         jdbc.execute(
                 "CREATE TABLE point_ledgers(id BIGINT,user_id VARCHAR(100),sub_task_id BIGINT,rule_code VARCHAR(128),rule_description VARCHAR(255),points DECIMAL(12,2),accounting_month VARCHAR(7),count_in_performance BOOLEAN,reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP,confirmed_at TIMESTAMP,delivery_version_id BIGINT)");
         jdbc.execute(
-                "CREATE TABLE point_adjustment_ledgers(id BIGINT,user_id VARCHAR(100),source_type VARCHAR(40),source_id BIGINT,rule_code VARCHAR(80),rule_description VARCHAR(255),points DECIMAL(12,2),accounting_month VARCHAR(7),reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP)");
+                "CREATE TABLE point_adjustment_ledgers(id BIGINT,user_id VARCHAR(100),source_type VARCHAR(40),source_id BIGINT,sub_task_id BIGINT,rule_code VARCHAR(80),rule_description VARCHAR(255),points DECIMAL(12,2),accounting_month VARCHAR(7),reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP)");
         jdbc.execute("INSERT INTO users VALUES('d1','谢梓文','designer','active'),('d2','其他设计师','designer','active')");
         jdbc.execute("INSERT INTO projects VALUES(1,'项目')");
         task(46, "送审包装修改", "2026-10-08");
@@ -316,6 +316,47 @@ class MonthlyPointReconciliationTest {
         var collidingIds = service.itemEntries(List.of(34L), List.of(34L));
         assertEquals(2, collidingIds.size());
         assertPoints("4", MonthlyPointReportService.total(collidingIds));
+    }
+
+    @Test
+    void explicitlyLinkedManualDebitKeepsRelatedItemsAndFullMonthlyExportReconciled() throws Exception {
+        adjustment(51, "MANUAL", 51, "-0.25", "2026-10");
+        jdbc.update("UPDATE point_adjustment_ledgers SET sub_task_id=1124 WHERE id=51");
+        // A colliding source ID still represents an independent adjustment until explicitly linked.
+        adjustment(52, "MANUAL", 1124, "0.1", "2026-10");
+        var report = octoberReport();
+        designer(report).put("score", new BigDecimal("24.85"));
+
+        service.enrich(report);
+
+        var owner = designer(report);
+        var linked = item(related(owner), "task", 1124);
+        assertPoints("5.75", (Number) linked.get("score"));
+        assertPoints("2.75", (Number) linked.get("periodPoints"));
+        assertPoints("3", (Number) linked.get("otherPeriodPoints"));
+        assertPoints("24.85", MonthlyPointReportService.total(items(owner)));
+        assertPoints("24.85", sum(related(owner), "periodPoints"));
+        assertEquals(
+                1L,
+                related(owner).stream()
+                        .filter(row -> "adjustment".equals(row.get("kind")))
+                        .count());
+        var debit = items(owner).stream()
+                .filter(row -> "A-51".equals(row.get("id")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1124L, ((Number) debit.get("taskId")).longValue());
+        assertEquals(51L, ((Number) debit.get("sourceId")).longValue());
+        var independent = items(owner).stream()
+                .filter(row -> "A-52".equals(row.get("id")))
+                .findFirst()
+                .orElseThrow();
+        assertNull(independent.get("taskId"));
+        try (var workbook =
+                new XSSFWorkbook(new ByteArrayInputStream(DesignerMonthlyReportWorkbook.write(report, "")))) {
+            assertPoints("24.85", columnTotal(workbook.getSheet("当月积分明细"), "积分"));
+            assertPoints("24.85", columnTotal(workbook.getSheet("当月关联事项"), "当月积分"));
+        }
     }
 
     @Test

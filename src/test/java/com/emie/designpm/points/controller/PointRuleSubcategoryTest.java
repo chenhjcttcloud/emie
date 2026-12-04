@@ -13,13 +13,15 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class PointRuleSubcategoryTest {
     private final PointRuleRepository rules = mock(PointRuleRepository.class);
     private final PointsService service =
             new PointsService(rules, mock(PointLedgerRepository.class), mock(ScoringRepository.class));
-    private final PointsController controller = new PointsController(service, null, null, null);
+    private final PointsController controller = new PointsController(service, null, null, null, null);
     private final MockHttpServletRequest request = new MockHttpServletRequest();
     private final PointRule existing = new PointRule();
 
@@ -30,7 +32,7 @@ class PointRuleSubcategoryTest {
         existing.setPoints(2d);
         existing.setCategory("产品设计");
         existing.setSubcategory("概念");
-        when(rules.findByRuleCode("EXISTING")).thenReturn(Optional.of(existing));
+        when(rules.findByRuleCodeForUpdate("EXISTING")).thenReturn(Optional.of(existing));
         when(rules.save(any(PointRule.class))).thenAnswer(i -> i.getArgument(0));
     }
 
@@ -89,5 +91,60 @@ class PointRuleSubcategoryTest {
         assertEquals(
                 400, controller.createRule(created, request).getStatusCode().value());
         verify(rules, never()).save(any());
+    }
+
+    @Test
+    void visualV3PrefixIsReservedForMigrations() {
+        PointRule created = new PointRule();
+        created.setRuleCode(" vis_v3_35 ");
+        created.setCategory("产品设计");
+        created.setSubcategory("概念设计");
+        created.setPoints(3d);
+
+        assertEquals(
+                400, controller.createRule(created, request).getStatusCode().value());
+        verify(rules, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"category", "subcategory"})
+    void visualV3UpdateCannotClearRequiredCategory(String field) {
+        existing.setRuleCode("VIS_V3_11");
+        when(rules.findByRuleCodeForUpdate("VIS_V3_11")).thenReturn(Optional.of(existing));
+
+        assertEquals(
+                400,
+                controller
+                        .updateRule("VIS_V3_11", Map.of(field, "  ", "points", 8d), request)
+                        .getStatusCode()
+                        .value());
+        assertEquals("产品设计", existing.getCategory());
+        assertEquals("概念", existing.getSubcategory());
+        assertEquals(2d, existing.getPoints());
+        verify(rules, never()).save(any());
+    }
+
+    @Test
+    void visualV3UpdateAllowsOmittedAndNonBlankCategories() {
+        existing.setRuleCode("VIS_V3_11");
+        when(rules.findByRuleCodeForUpdate("VIS_V3_11")).thenReturn(Optional.of(existing));
+
+        assertEquals(
+                200,
+                controller
+                        .updateRule("VIS_V3_11", Map.of("points", 8d), request)
+                        .getStatusCode()
+                        .value());
+        assertEquals("产品设计", existing.getCategory());
+        assertEquals("概念", existing.getSubcategory());
+
+        assertEquals(
+                200,
+                controller
+                        .updateRule("VIS_V3_11", Map.of("category", " 包装设计 ", "subcategory", " 包装送审 "), request)
+                        .getStatusCode()
+                        .value());
+        assertEquals("包装设计", existing.getCategory());
+        assertEquals("包装送审", existing.getSubcategory());
     }
 }

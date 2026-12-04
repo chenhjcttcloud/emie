@@ -13,6 +13,7 @@ const ROLE_COLORS = { admin: 'admin', sales: 'sales', planner: 'planner', design
 let _identityRoleLabels = { ...ROLE_LABELS };
 let _identityRoleOrder = ['sales', 'planner', 'designer', 'supplychain', 'promotion', 'admin'];
 let _roleSwitcherRenderToken = 0;
+let identitySwitchInProgress = false;
 
 function normalizeIdentityRole(role) {
   if (!role) return '';
@@ -33,21 +34,24 @@ function identityRoleColor(role) {
 async function renderRoleSwitcher() {
   const headerRight = document.querySelector('.header-right');
   const renderToken = ++_roleSwitcherRenderToken;
+  const authUser = EMIE.state.authUser;
   // 仅 admin 显示切换
   if (!EMIE.state.originalUser || (EMIE.state.originalUser.role !== 'admin')) {
     document.getElementById('identitySwitcher')?.remove();
     return;
   }
   // 同时刷新角色定义和用户列表，新增角色或用户后无需修改前端硬编码。
+  let users = EMIE.state.users;
   let roles = [];
   try {
-    [EMIE.state.users, roles] = await Promise.all([
+    [users, roles] = await Promise.all([
       apiGet('/users'),
       apiGet('/users/roles').catch(() => []),
     ]);
   } catch(e) {}
   // 丢弃旧的异步渲染，避免多个请求各自插入一个切换器。
-  if (renderToken !== _roleSwitcherRenderToken) return;
+  if (renderToken !== _roleSwitcherRenderToken || EMIE.state.authUser !== authUser) return;
+  EMIE.state.users = users;
   if (!EMIE.state.users || Object.keys(EMIE.state.users).length === 0) {
     document.getElementById('identitySwitcher')?.remove();
     return;
@@ -172,33 +176,47 @@ function renderUserList(users) {
 
 async function switchToUser(targetUserId) {
   // 初始化期间 currentUserId 可能尚未写入，以 authUser 作为第二重保护。
-  if (!targetUserId || targetUserId === EMIE.state.currentUserId
+  if (identitySwitchInProgress || !targetUserId || targetUserId === EMIE.state.currentUserId
     || targetUserId === EMIE.state.authUser?.userId) return;
+  identitySwitchInProgress = true;
+  const previousIdentity = EMIE.state.authUser;
   closeIdentityPanel();
   try {
     const viewBeforeSwitch = EMIE.state.currentView || 'dashboard';
+    EMIE.actions.invalidateApiSession();
     const result = await apiPost('/auth/impersonate', { userId: targetUserId });
+    if (EMIE.state.authUser !== previousIdentity) return;
     document.dispatchEvent(new Event('emie:identity-changing'));
-    EMIE.state.authUser = { userId: result.userId, name: result.name, role: result.role, title: result.title };
+    const authUser = { userId: result.userId, name: result.name, role: result.role, title: result.title };
+    EMIE.state.authUser = authUser;
     EMIE.state.currentRole = normalizeIdentityRole(result.role);
     EMIE.state.currentUserId = result.userId;
+    EMIE.state.permissions = [];
+    EMIE.state.permissionScopes = {};
+    EMIE.state.users = {};
+    EMIE.state.cache = { orders: [] };
+    document.querySelectorAll('.modal-overlay').forEach(element => element.remove());
+    EMIE.actions.resetPageRender();
     localStorage.setItem('design_pm_lastRole', EMIE.state.currentRole);
     const capabilities = await apiGet('/auth/permissions').catch(() => null);
+    if (EMIE.state.authUser !== authUser) return;
     EMIE.state.permissions = Array.isArray(capabilities?.permissions) ? capabilities.permissions : null;
     EMIE.state.permissionScopes = capabilities?.scopes && typeof capabilities.scopes === 'object'
       ? capabilities.scopes : {};
     EMIE.state.permissionVersion = capabilities?.permissionVersion ?? null;
     EMIE.state.permissionMode = capabilities?.mode || 'unavailable';
-    document.getElementById('userDisplay').textContent = `${EMIE.state.authUser.name}（${identityRoleLabel(EMIE.state.authUser.role)}）`;
+    document.getElementById('userDisplay').textContent = `${authUser.name}（${identityRoleLabel(authUser.role)}）`;
     await renderRoleSwitcher();
+    if (EMIE.state.authUser !== authUser) return;
     // 角色切换后保留当前业务页面，避免先渲染旧角色再被重置到工作台。
     EMIE.state.currentView = viewBeforeSwitch;
     localStorage.setItem('design_pm_lastView', EMIE.state.currentView);
     renderSidebar();
-    EMIE.state.cache.orders = [];
     await render();
   } catch (e) {
-    window.EMIE.actions.showSystemAlert(e.message || '切换失败');
+    if (e?.name !== 'AbortError') window.EMIE.actions.showSystemAlert(e.message || '切换失败');
+  } finally {
+    identitySwitchInProgress = false;
   }
 }
 

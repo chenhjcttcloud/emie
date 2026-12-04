@@ -1,8 +1,10 @@
 package com.emie.designpm.points.repository;
 
 import com.emie.designpm.entity.PointAdjustmentLedger;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.*;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
@@ -15,6 +17,25 @@ public interface PointAdjustmentLedgerRepository extends JpaRepository<PointAdju
             String sourceType, java.util.Collection<Long> sourceIds);
 
     Optional<PointAdjustmentLedger> findBySourceTypeAndSourceId(String type, Long sourceId);
+
+    List<PointAdjustmentLedger> findBySourceTypeAndSubTaskIdIn(String sourceType, Collection<Long> subTaskIds);
+
+    @Query(
+            """
+            SELECT a FROM PointAdjustmentLedger a
+            WHERE a.sourceType = :sourceType AND a.subTaskId IS NULL AND a.points < 0
+                AND EXISTS (
+                    SELECT l.id FROM PointLedger l
+                    WHERE l.subTaskId = :taskId AND l.userId = a.userId AND l.points > 0
+                )
+            ORDER BY a.createdAt DESC, a.id DESC
+            """)
+    List<PointAdjustmentLedger> findUnlinkedDebitsForSubTask(
+            @Param("sourceType") String sourceType, @Param("taskId") Long taskId, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM PointAdjustmentLedger a WHERE a.id = :id")
+    Optional<PointAdjustmentLedger> findByIdForUpdate(@Param("id") Long id);
 
     List<PointAdjustmentLedger> findByUserIdOrderByCreatedAtDescIdDesc(String userId);
     /** 指定来源类型的最大 sourceId；无记录时返回 0。用于 MANUAL 手工调账生成自增 sourceId（唯一约束 (source_type,source_id) 兜底并发）。 */

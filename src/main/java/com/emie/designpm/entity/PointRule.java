@@ -12,6 +12,8 @@ import lombok.NoArgsConstructor;
 @Table(name = "point_rules")
 public class PointRule {
     public static final String VISUAL_V3_PREFIX = "VIS_V3_";
+    public static final String MATERIAL_DESIGN_ADOPTION_CODE = "M1";
+    public static final String MATERIAL_DIRECT_ADOPTION_CODE = "M2";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

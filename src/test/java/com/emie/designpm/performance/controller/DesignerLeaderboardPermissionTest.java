@@ -46,8 +46,8 @@ class DesignerLeaderboardPermissionTest {
         performance = mock(PerformanceService.class);
         adjustments = mock(PointAdjustmentLedgerRepository.class);
         users = mock(UserRepository.class);
-        var governance =
-                new PointGovernanceController(null, null, null, new PointManualAdjustmentService(adjustments, users));
+        var governance = new PointGovernanceController(
+                null, null, null, new PointManualAdjustmentService(adjustments, users), null);
         mvc = MockMvcBuilders.standaloneSetup(
                         new PerformanceController(performance, mock(DesignerMonthlyDeliveryService.class)), governance)
                 .addFilters(new AuthFilter())

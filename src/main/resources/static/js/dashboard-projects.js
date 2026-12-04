@@ -27,6 +27,7 @@ const clearSWRCache = (...args) => EMIE.actions.clearSWRCache(...args);
 const renderMaterialMarket = (...args) => EMIE.actions.renderMaterialMarket(...args);
 let renderedPageKey;
 let pageOwner;
+const pendingProjectRefreshes = new Map();
 
 // EMIE 工作台：主渲染、状态看板、项目列表、任务列表与待评分视图
 /** 左侧导航只允许由此函数写入，避免页面缓存、详情操作和工作台互相覆盖数据。 */
@@ -48,47 +49,45 @@ async function refreshNavigationBadges() {
   return badgeStats;
 }
 
-/** 操作后增量刷新（轻量版：不重拉全量列表） */
+/** 操作后刷新当前页面和仍在查看的项目详情。 */
 async function refreshAfterMutation(pid) {
-  // 清除所有缓存
   EMIE.state.cache.orders = [];
   clearSWRCache();
 
-  // 并发：更新徽章 + 刷新视图
-  await Promise.all([
-    refreshNavigationBadges().catch(() => {}),
+  const refreshPage = ['home', 'dashboard', 'orders', 'channel', 'regular', 'design-needs', 'tasks',
+    'task-market', 'materials', 'scoring', 'points'].includes(EMIE.state.currentView);
+  const modal = pid ? projectDetailModalFor(pid) : null;
+  const refreshes = [refreshNavigationBadges().catch(() => {})];
+  if (refreshPage) refreshes.push(render());
+  if (pid && (!refreshPage || modal)) refreshes.push(refreshProjectAfterMutation(pid, !refreshPage, modal));
+  await Promise.all(refreshes);
+}
 
-    // 按当前视图刷新
-    (async () => {
-      if (['home', 'dashboard', 'orders', 'channel', 'regular', 'design-needs', 'tasks', 'task-market', 'materials', 'scoring', 'points'].includes(EMIE.state.currentView)) {
-        await render();
-      } else if (pid) {
-        try {
-          const detail = await apiGet(`/projects/${pid}`);
-          updateProjectRow(pid, detail);
-          if (document.getElementById('projectDetailModal')) {
-            const body = document.querySelector('#projectDetailModal .modal-body');
-            const footer = document.getElementById('detailActions');
-            if (body) body.innerHTML = renderProjectDetailContent(detail);
-            if (footer) footer.innerHTML = renderProjectActions(detail);
-          }
-        } catch(e) {}
-      }
-    })(),
-    // 无论当前在哪个列表页，只要项目详情弹窗仍打开，就用服务端最新数据重绘。
-    (async () => {
-      if (!pid || !document.getElementById('projectDetailModal')) return;
-      try {
-        const detail = await apiGet(`/projects/${pid}`);
-        const body = document.querySelector('#projectDetailModal .modal-body');
-        const footer = document.getElementById('detailActions');
-        if (body) body.innerHTML = renderProjectDetailContent(detail);
-        if (footer) footer.innerHTML = renderProjectActions(detail);
-      } catch (e) {
-        console.warn('刷新项目详情失败', e);
-      }
-    })(),
-  ]);
+function projectDetailModalFor(projectId) {
+  const modal = document.getElementById('projectDetailModal');
+  return modal?.dataset.assistantProjectId === String(projectId) && modal.dataset.modalClosing !== '1' ? modal : null;
+}
+
+async function refreshProjectAfterMutation(projectId, refreshRow, modal) {
+  const key = String(projectId);
+  const renderId = EMIE.state.renderId;
+  const request = Symbol();
+  pendingProjectRefreshes.set(key, request);
+  try {
+    const detail = await apiGet(`/projects/${projectId}`, { fresh: true });
+    if (pendingProjectRefreshes.get(key) !== request || String(detail?.id) !== key) return;
+    if (refreshRow && EMIE.state.renderId === renderId) updateProjectRow(projectId, detail);
+    if (modal && modal === projectDetailModalFor(projectId)) {
+      const body = modal.querySelector('.modal-body');
+      const footer = modal.querySelector('#detailActions');
+      if (body) body.innerHTML = renderProjectDetailContent(detail);
+      if (footer) footer.innerHTML = renderProjectActions(detail);
+    }
+  } catch (error) {
+    if (modal && modal === projectDetailModalFor(projectId)) console.warn('刷新项目详情失败', error);
+  } finally {
+    if (pendingProjectRefreshes.get(key) === request) pendingProjectRefreshes.delete(key);
+  }
 }
 
 /** 更新列表中单个项目的行数据 */
@@ -97,7 +96,7 @@ function updateProjectRow(pid, detail) {
   if (!container) return;
   // 从缓存中找到对应的项目数据并更新
   if (EMIE.state.cache.currentFilterData) {
-    const idx = EMIE.state.cache.currentFilterData.findIndex(o => o.id === pid);
+    const idx = EMIE.state.cache.currentFilterData.findIndex(o => String(o.id) === String(pid));
     if (idx >= 0) {
       // 用最新的 detail 数据合并到列表缓存中
       const st = getProjectStatusInfo(detail.status);

@@ -27,6 +27,9 @@ public class PointAdjustmentLedger {
     @Column(name = "source_id", nullable = false)
     private Long sourceId;
 
+    @Column(name = "sub_task_id")
+    private Long subTaskId;
+
     @Column(nullable = false, columnDefinition = "DECIMAL(12,2)")
     private Double points;
 

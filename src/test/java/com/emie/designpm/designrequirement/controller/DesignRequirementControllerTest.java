@@ -52,7 +52,7 @@ class DesignRequirementControllerTest {
         rule.setRuleCode("A1");
         rule.setPoints(10d);
         rule.setEnabled(true);
-        when(rules.findByRuleCode("A1")).thenReturn(Optional.of(rule));
+        when(rules.findByRuleCodeForBinding("A1")).thenReturn(Optional.of(rule));
         DesignRequirementController controller =
                 new DesignRequirementController(repository, userService, null, null, null, rules, null);
         MockHttpServletRequest request = authenticated("sales-1", "sales", "销售一");
@@ -264,7 +264,7 @@ class DesignRequirementControllerTest {
         rule.setRuleCode("A1");
         rule.setPoints(10d);
         rule.setEnabled(true);
-        when(rules.findByRuleCode("A1")).thenReturn(Optional.of(rule));
+        when(rules.findByRuleCodeForBinding("A1")).thenReturn(Optional.of(rule));
         DesignRequirementController controller =
                 new DesignRequirementController(repository, userService, permissions, notifications, null, rules, null);
 

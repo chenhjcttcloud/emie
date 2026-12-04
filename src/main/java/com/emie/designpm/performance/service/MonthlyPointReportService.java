@@ -44,7 +44,8 @@ public class MonthlyPointReportService {
             SELECT CONCAT('A-',l.id) AS id,l.user_id AS userId,l.accounting_month AS accountingMonth,
                 l.created_at AS createdAt,NULL AS confirmedAt,l.points,l.reason,
                 l.rule_code AS ruleCode,l.rule_description AS ruleDescription,l.source_type AS source,
-                COALESCE(w.sub_task_id,original.sub_task_id) AS taskId,
+                COALESCE(w.sub_task_id,original.sub_task_id,
+                    CASE WHEN l.source_type='MANUAL' THEN l.sub_task_id END) AS taskId,
                 t.name AS taskName,
                 CASE WHEN l.source_type='DESIGN_REQUIREMENT' THEN l.source_id END AS requirementId,
                 dr.name AS requirementName,p.product_name AS taskProject,mp.product_name AS materialProject,
@@ -60,7 +61,8 @@ public class MonthlyPointReportService {
                 LEFT JOIN point_appeals ap ON l.source_type='APPEAL'
                     AND ap.id=l.source_id AND ap.applicant_user_id=l.user_id
                 LEFT JOIN point_ledgers original ON original.id=ap.point_ledger_id AND original.user_id=l.user_id
-                LEFT JOIN sub_tasks t ON t.id=COALESCE(w.sub_task_id,original.sub_task_id)
+                LEFT JOIN sub_tasks t ON t.id=COALESCE(w.sub_task_id,original.sub_task_id,
+                    CASE WHEN l.source_type='MANUAL' THEN l.sub_task_id END)
                 LEFT JOIN projects p ON p.id=t.project_id
                 LEFT JOIN design_requirements dr ON l.source_type='DESIGN_REQUIREMENT' AND dr.id=l.source_id
                 LEFT JOIN projects mp ON l.source_type='MATERIAL_MARKET' AND mp.id=l.source_id

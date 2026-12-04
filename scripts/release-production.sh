@@ -107,7 +107,15 @@ run_ssh() {
   SSHPASS="$SERVER_PASSWORD" sshpass -e ssh "${ssh_args[@]}" "$SERVER_USER@$SERVER_HOST" "$@"
 }
 
+check_external_https() {
+  python3 "$PROJECT_ROOT/scripts/check-public-https.py" --url "${SERVER_PUBLIC_URL%/}/" --phase "$1"
+}
+
 printf "阶段 1/5：核对生产目标与当前服务...\n"
+if ! check_external_https preflight; then
+  echo "独立外网预检未通过，已停止发布。" >&2
+  exit 1
+fi
 remote_current_sha="$(
   run_ssh \
     "test -f '$DEPLOY_DIR/release-sha.txt'; curl -fsS http://127.0.0.1:8080/api/admin/public-config > /tmp/emie-public-config.json; tr -d '[:space:]' < '$DEPLOY_DIR/release-sha.txt'"
@@ -201,6 +209,10 @@ printf "%s\n" "$SERVER_SUDO_PASSWORD" |
   SSHPASS="$SERVER_SUDO_PASSWORD" sshpass -e ssh "${ssh_args[@]}" "$SERVER_USER@$SERVER_HOST" \
     "sudo -S -p '' env DEPLOY_DIR='$DEPLOY_DIR' bash '$REMOTE_HELPER' '$target_sha' '$remote_incoming' '$jar_sha' '$expected_version'"
 
+if ! check_external_https post-release; then
+  echo "生产已切换，独立外网验收未通过。" >&2
+  exit 1
+fi
 printf "release_sha="
 run_ssh "cat '$DEPLOY_DIR/release-sha.txt'"
 printf "public_http="

@@ -3,12 +3,16 @@ package com.emie.designpm.architecture;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
-import java.util.Set;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -121,56 +125,41 @@ class ArchitectureRulesTest {
     }
 
     // ---------------------------------------------------------------------
-    // 3. controller 不得直连 repository —— 有 17 个历史违规，冻结，只禁新增
+    // 3. controller 不得新增 repository 依赖
     // ---------------------------------------------------------------------
 
-    /**
-     * 现存直连 repository 的 controller。修一个删一个，清零后把规则收紧成硬禁止。
-     *
-     * 已知局限：这是<b>整类</b>豁免，不是"冻结既有的具体 (controller,repository) 边"。
-     * 清单里的 controller 再多连一个 repository 也不会被拦。可接受，因为：
-     * (a) 这 17 个都是 P3「controller→repo 解耦」的目标，会被整类移出；
-     * (b) 其中的 god class（ProjectController 等）体积已被 ClassSizeCeilingTest 冻结，加不动。
-     * 新 controller 直连 repository 仍然会失败——这条规则真正要守的是这个。
-     *
-     * 拆 god class 时若抽出需要 repository 的读取逻辑，放到 {@code <domain>.service}
-     * 做正经 service（如 ProjectViewSupport），不要放在 controller 包里再加进这张清单。
-     */
-    private static final Set<String> CONTROLLERS_ALLOWED_TO_TOUCH_REPOSITORIES = Set.of(
-            ROOT + ".admin.controller.UserController",
-            ROOT + ".auth.controller.AuthController",
-            ROOT + ".compliance.controller.ComplianceController",
-            ROOT + ".dashboard.controller.DashboardController",
-            ROOT + ".designrequirement.controller.DesignRequirementController",
-            ROOT + ".feishu.controller.FeishuAuthController",
-            ROOT + ".feishu.controller.FeishuSyncController",
-            ROOT + ".file.controller.FileController",
-            ROOT + ".imagelibrary.controller.ImageLibraryController",
-            ROOT + ".points.controller.PointsController",
-            ROOT + ".project.controller.ProjectController",
-            ROOT + ".reference.controller.CategoryController",
-            ROOT + ".reference.controller.DepartmentController",
-            ROOT + ".reference.controller.IpOptionController",
-            ROOT + ".reference.controller.PriceRangeController",
-            ROOT + ".system.controller.FaviconController",
-            ROOT + ".system.controller.SystemController");
+    @Test
+    void controller_repository_dependencies_match_frozen_pairs() throws IOException {
+        String packagePrefix = ROOT + ".";
+        var current = new TreeSet<String>();
+        for (var controller : production) {
+            if (!isInLayer(controller.getPackageName(), "controller")) continue;
+            for (var dependency : controller.getDirectDependenciesFromSelf()) {
+                var target = dependency.getTargetClass();
+                if (isInLayer(target.getPackageName(), "repository")) {
+                    current.add(controller.getName().substring(packagePrefix.length()) + " -> "
+                            + target.getName().substring(packagePrefix.length()));
+                }
+            }
+        }
+        var frozen =
+                new TreeSet<>(Files.readAllLines(Path.of("src/test/resources/controller-repository-dependencies.txt")));
+        assertEquals(frozen, current, "新增仓储访问应经 service。移除旧依赖后同步缩减清单。");
+    }
+
+    private boolean isInLayer(String packageName, String layer) {
+        return packageName.startsWith(ROOT + ".") && (packageName + ".").contains("." + layer + ".");
+    }
 
     @Test
-    void no_new_controller_depends_on_a_repository() {
+    void points_never_depends_on_performance() {
         noClasses()
                 .that()
-                .resideInAPackage(ROOT + "..controller..")
-                .and(new com.tngtech.archunit.base.DescribedPredicate<>("not on the frozen allowlist") {
-                    @Override
-                    public boolean test(com.tngtech.archunit.core.domain.JavaClass javaClass) {
-                        return !CONTROLLERS_ALLOWED_TO_TOUCH_REPOSITORIES.contains(javaClass.getFullName());
-                    }
-                })
+                .resideInAPackage(ROOT + ".points..")
                 .should()
                 .dependOnClassesThat()
-                .resideInAPackage(ROOT + "..repository..")
-                .as("controller 不得直连 repository；业务查询应经 service。" + "（"
-                        + CONTROLLERS_ALLOWED_TO_TOUCH_REPOSITORIES.size() + " 个历史违规已冻结在清单里）")
+                .resideInAPackage(ROOT + ".performance..")
+                .as("月度归档从积分域的输入接口读取绩效数据，依赖方向为 performance → points")
                 .check(production);
     }
 

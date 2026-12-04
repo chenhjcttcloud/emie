@@ -177,10 +177,125 @@ async function assertHistory(roundCount, previousNames) {
   await history.waitFor({ state: 'detached' });
 }
 
+async function checkApiIdentityIsolation() {
+  const observed = await page.evaluate(async () => {
+    const { actions, state } = window.EMIE;
+    const originalFetch = window.fetch;
+    const saved = { ...state };
+    const originalActions = Object.fromEntries(['handleLogout', 'render', 'renderSidebar'].map(key => [key, actions[key]]));
+    const tokenKey = 'design_pm_token';
+    const roleKey = 'design_pm_lastRole';
+    const previousToken = localStorage.getItem(tokenKey);
+    const previousRole = localStorage.getItem(roleKey);
+    const permissions = '/api/auth/permissions';
+    const switchUser = '/api/auth/impersonate';
+    const lateBody = '/api/admin/configs?identity-fixture=body';
+    const lateUnauthorized = '/api/admin/configs?identity-fixture=401';
+    const freshDetail = '/api/projects/1?identity-fixture=fresh';
+    const requests = new Map([permissions, switchUser, lateBody, lateUnauthorized, freshDetail].map(url => [url, []]));
+    const waiters = new Map();
+    const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
+    const outcome = promise => promise.then(data => ({ data }), error => ({ error: error.name }));
+    const next = (url, index) => requests.get(url)[index] || new Promise(resolve => waiters.set(`${url}#${index}`, resolve));
+    let logoutCount = 0;
+    let finishBody;
+    let readBody;
+    const startedBody = new Promise(resolve => { readBody = resolve; });
+    window.fetch = (url, options) => {
+      if (!requests.has(url)) return originalFetch(url, options);
+      return new Promise(resolve => {
+        const calls = requests.get(url);
+        const key = `${url}#${calls.length}`;
+        calls.push(resolve);
+        waiters.get(key)?.(resolve);
+        waiters.delete(key);
+      });
+    };
+    Object.assign(actions, {
+      handleLogout: () => { logoutCount++; },
+      render: async () => {},
+      renderSidebar: () => {},
+    });
+    localStorage.setItem(tokenKey, 'identity-fixture-same-token');
+    state.authUser = { userId: 'identity-a', name: '模拟身份甲', role: 'admin' };
+    state.originalUser = null;
+    state.currentRole = 'admin';
+    state.currentUserId = 'identity-a';
+    try {
+      const aPermissions = outcome(actions.apiGet('/auth/permissions'));
+      const aPermissionsJoined = outcome(actions.apiGet('/auth/permissions'));
+      const unauthorized = outcome(actions.apiGet(lateUnauthorized.slice(4)));
+      const aBody = outcome(actions.apiGet(lateBody.slice(4)));
+      requests.get(lateBody)[0]({ ok: true, status: 200, json: () => new Promise(resolve => {
+        finishBody = resolve;
+        readBody();
+      }) });
+      await startedBody;
+      await actions.swrFetch('identity-fixture', async () => 'old SWR');
+
+      const switching = actions.switchToUser('identity-b');
+      const overlapping = actions.switchToUser('ignored-overlap');
+      if (requests.get(switchUser).length !== 1) throw new Error('同一时间只发送一个身份切换请求');
+      await overlapping;
+      requests.get(lateUnauthorized)[0](response({}, 401));
+      const staleUnauthorized = await unauthorized;
+      requests.get(switchUser)[0](response({ userId: 'identity-b', name: '模拟身份乙', role: 'planner' }));
+      const completePermissions = await next(permissions, 1);
+      requests.get(permissions)[0](response({ permissions: ['old-permission'] }));
+      const stalePermissions = await Promise.all([aPermissions, aPermissionsJoined]);
+      const bJoined = actions.apiGet('/auth/permissions');
+      completePermissions(response({ permissions: ['new-permission'] }));
+      const joined = await bJoined;
+      await switching;
+
+      const bCache = actions.apiGet(lateBody.slice(4));
+      requests.get(lateBody)[1](response({ value: 'new-cache' }));
+      await bCache;
+      finishBody({ value: 'old-cache' });
+      const staleBody = await aBody;
+      const cached = await actions.apiGet(lateBody.slice(4));
+      const swr = await actions.swrFetch('identity-fixture', async () => 'new SWR');
+
+      const pendingDetail = actions.apiGet(freshDetail.slice(4));
+      const updatedDetail = actions.apiGet(freshDetail.slice(4), { fresh: true });
+      requests.get(freshDetail)[1](response({ version: 'updated' }));
+      requests.get(freshDetail)[0](response({ version: 'pending' }));
+      const [pending, fresh] = await Promise.all([pendingDetail, updatedDetail]);
+
+      const stillUnauthorized = outcome(actions.apiGet(lateUnauthorized.slice(4)));
+      requests.get(lateUnauthorized)[1](response({}, 401));
+      const currentUnauthorized = await stillUnauthorized;
+      return {
+        staleUnauthorized, stalePermissions, staleBody, joined, cached, swr, pending, fresh, currentUnauthorized,
+        logoutCount, permissionRequests: requests.get(permissions).length, switches: requests.get(switchUser).length,
+        permissions: state.permissions, identity: state.currentUserId, token: localStorage.getItem(tokenKey),
+      };
+    } finally {
+      window.fetch = originalFetch;
+      Object.assign(actions, originalActions);
+      Object.assign(state, saved);
+      if (previousToken == null) localStorage.removeItem(tokenKey);
+      else localStorage.setItem(tokenKey, previousToken);
+      if (previousRole == null) localStorage.removeItem(roleKey);
+      else localStorage.setItem(roleKey, previousRole);
+      document.dispatchEvent(new Event('emie:identity-changing'));
+    }
+  });
+  assert.deepEqual(observed, {
+    staleUnauthorized: { error: 'AbortError' }, stalePermissions: [{ error: 'AbortError' }, { error: 'AbortError' }],
+    staleBody: { error: 'AbortError' }, joined: { permissions: ['new-permission'] }, cached: { value: 'new-cache' },
+    swr: 'new SWR', pending: { version: 'pending' }, fresh: { version: 'updated' }, currentUnauthorized: { error: 'Error' },
+    logoutCount: 1, permissionRequests: 2, switches: 1, permissions: ['new-permission'],
+    identity: 'identity-b', token: 'identity-fixture-same-token',
+  });
+  console.log('API identity isolation passed (deferred permissions/body/401, session caches, current 401 and fresh GET)');
+}
+
 try {
   await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
   await page.locator('html[data-app-ready]').waitFor({ timeout: 20_000 });
   await page.waitForFunction(() => window.EMIE?.modules?.dashboardDesigner && window.EMIE?.modules?.projectTasks);
+  await checkApiIdentityIsolation();
   await page.evaluate(({ designerId, projectId }) => {
     const e = window.EMIE;
     e.state.currentRole = 'designer'; e.state.currentUserId = designerId;

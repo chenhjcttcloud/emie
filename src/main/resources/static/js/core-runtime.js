@@ -138,9 +138,8 @@ function fetchWithTimeout(url, options = {}) {
 }
 
 // ==================== API 层（带 Token） ====================
-function authHeaders() {
-  const t = localStorage.getItem('design_pm_token');
-  return t ? { 'Content-Type': 'application/json', 'X-Auth-Token': t } : { 'Content-Type': 'application/json' };
+function authHeaders(token = localStorage.getItem('design_pm_token')) {
+  return token ? { 'Content-Type': 'application/json', 'X-Auth-Token': token } : { 'Content-Type': 'application/json' };
 }
 
 // 合并同一时刻发出的重复 GET 请求，避免多个组件同时初始化时重复访问接口。
@@ -148,8 +147,53 @@ const pendingApiGets = new Map();
 const cachedApiGets = new Map();
 const API_CACHE_TTL_MS = 10000;
 const CACHEABLE_GET = /^\/(users|roles|departments|categories|ip-options|admin\/configs|dashboard\/role-status|projects\/role-status)(\/|\?|$)/;
+let apiSession = { token: localStorage.getItem('design_pm_token') };
 
-async function apiGet(url) {
+function invalidateApiSession() {
+  apiSession = { token: localStorage.getItem('design_pm_token') };
+  pendingApiGets.clear();
+  cachedApiGets.clear();
+  clearSWRCache();
+}
+
+function currentApiSession() {
+  // 切换视角会复用 token，额外由 emie:identity-changing 失效。
+  if (apiSession.token !== localStorage.getItem('design_pm_token')) invalidateApiSession();
+  return apiSession;
+}
+
+function checkApiSession(session, status) {
+  if (session !== currentApiSession()) throw new DOMException('登录身份已切换', 'AbortError');
+  if (status === 401) {
+    handleLogout();
+    throw new Error('登录已过期');
+  }
+}
+
+async function fetchForApiSession(session, url, options) {
+  const response = await fetchWithTimeout(API + url, { ...options, headers: authHeaders(session.token) });
+  checkApiSession(session, response.status);
+  return response;
+}
+
+async function readApiResult(session, response) {
+  const value = await response.json();
+  checkApiSession(session);
+  return value;
+}
+
+async function fetchApiGet(session, url, cacheable) {
+  const response = await fetchForApiSession(session, url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`GET ${url} failed: ${response.status}`);
+  const value = await readApiResult(session, response);
+  checkApiSession(session);
+  if (cacheable) cachedApiGets.set(url, { value, expiresAt: Date.now() + API_CACHE_TTL_MS });
+  return value;
+}
+
+async function apiGet(url, { fresh = false } = {}) {
+  const session = currentApiSession();
+  if (fresh) return fetchApiGet(session, url, false);
   const cacheable = CACHEABLE_GET.test(url);
   if (cacheable) {
     const cached = cachedApiGets.get(url);
@@ -157,38 +201,29 @@ async function apiGet(url) {
     if (cached) cachedApiGets.delete(url);
   }
   if (pendingApiGets.has(url)) return pendingApiGets.get(url);
-  const request = (async () => {
-    const r = await fetchWithTimeout(API + url, { headers: authHeaders(), cache: 'no-store' });
-    if (r.status === 401) { handleLogout(); throw new Error('登录已过期'); }
-    if (!r.ok) throw new Error(`GET ${url} failed: ${r.status}`);
-    const value = await r.json();
-    if (cacheable) cachedApiGets.set(url, { value, expiresAt: Date.now() + API_CACHE_TTL_MS });
-    return value;
-  })();
+  const request = fetchApiGet(session, url, cacheable);
   pendingApiGets.set(url, request);
   try {
     return await request;
   } finally {
-    pendingApiGets.delete(url);
+    if (pendingApiGets.get(url) === request) pendingApiGets.delete(url);
   }
 }
 
 async function apiPost(url, data) {
+  const session = currentApiSession();
   cachedApiGets.clear();
-  const r = await fetchWithTimeout(API + url, {
+  const r = await fetchForApiSession(session, url, {
     method: 'POST',
-    headers: authHeaders(),
     body: JSON.stringify(data),
   });
-  if (r.status === 401) { handleLogout(); throw new Error('登录已过期'); }
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
+    checkApiSession(session);
     throw new Error(err.error || `POST ${url} failed: ${r.status}`);
   }
-  return r.json();
+  return readApiResult(session, r);
 }
-
-function invalidateApiCache() { cachedApiGets.clear(); }
 
 // 文件上传（XMLHttpRequest 流式上传，支持进度条）
 async function uploadFile(file, onProgress) {
@@ -197,20 +232,20 @@ async function uploadFile(file, onProgress) {
   if (file.size > MAX_BYTES) {
     return Promise.reject(new Error('文件大小超过限制（最大 200MB），当前文件 ' + (file.size / 1024 / 1024).toFixed(1) + 'MB'));
   }
+  const session = currentApiSession();
   return new Promise((resolve, reject) => {
     const fd = new FormData();
     fd.append('file', file);
-    const token = localStorage.getItem('design_pm_token');
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/files/upload', true);
-    if (token) xhr.setRequestHeader('X-Auth-Token', token);
+    if (session.token) xhr.setRequestHeader('X-Auth-Token', session.token);
     xhr.upload.onprogress = function(e) {
-      if (e.lengthComputable && onProgress) {
+      if (e.lengthComputable && onProgress && session === currentApiSession()) {
         onProgress(Math.round((e.loaded / e.total) * 100));
       }
     };
     xhr.onload = function() {
-      if (xhr.status === 401) { handleLogout(); reject(new Error('登录已过期')); return; }
+      try { checkApiSession(session, xhr.status); } catch (error) { reject(error); return; }
       if (xhr.status >= 200 && xhr.status < 300) {
         try { resolve(JSON.parse(xhr.responseText)); } catch(e) { reject(new Error('解析失败')); }
       } else {
@@ -224,19 +259,19 @@ async function uploadFile(file, onProgress) {
 }
 
 async function apiPut(url, data) {
+  const session = currentApiSession();
   cachedApiGets.clear();
-  const r = await fetchWithTimeout(API + url, {
+  const r = await fetchForApiSession(session, url, {
     method: 'PUT',
-    headers: authHeaders(),
     body: JSON.stringify(data),
   });
-  if (r.status === 401) { handleLogout(); throw new Error('登录已过期'); }
   if (!r.ok) {
     let msg = `PUT ${url} failed`;
     try { const err = await r.json(); if (err.error) msg = err.error; } catch(e) {}
+    checkApiSession(session);
     throw new Error(msg);
   }
-  return r.json();
+  return readApiResult(session, r);
 }
 
 // ===== 全局防连点 =====
@@ -297,17 +332,17 @@ async function submitGuard(btn, handler) {
 }
 
 async function apiDelete(url) {
+  const session = currentApiSession();
   cachedApiGets.clear();
-  const r = await fetchWithTimeout(API + url, {
+  const r = await fetchForApiSession(session, url, {
     method: 'DELETE',
-    headers: authHeaders(),
   });
-  if (r.status === 401) { handleLogout(); throw new Error('登录已过期'); }
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
+    checkApiSession(session);
     throw new Error(err.error || `DELETE ${url} failed: ${r.status}`);
   }
-  return r.json();
+  return readApiResult(session, r);
 }
 
 // ==================== 认证系统 ====================
@@ -318,6 +353,7 @@ const SWR_TTL = 30000; // 缓存有效期 30 秒
 
 /** SWR 缓存获取：先返回缓存（如有），后台静默刷新 */
 async function swrFetch(key, fetcher, ttl = SWR_TTL) {
+  const session = currentApiSession();
   const now = Date.now();
   const cached = SWR_CACHE[key];
 
@@ -325,13 +361,17 @@ async function swrFetch(key, fetcher, ttl = SWR_TTL) {
   if (cached && now - cached.timestamp < ttl) {
     // 如果已超过静默刷新阈值（5秒），后台刷新
     if (now - cached.timestamp > 5000) {
-      fetcher().then(data => { SWR_CACHE[key] = { data, timestamp: Date.now() }; }).catch(() => {});
+      fetcher().then(data => {
+        checkApiSession(session);
+        SWR_CACHE[key] = { data, timestamp: Date.now() };
+      }).catch(() => {});
     }
     return cached.data;
   }
 
   // 无缓存或已过期
   const data = await fetcher();
+  checkApiSession(session);
   SWR_CACHE[key] = { data, timestamp: Date.now() };
   return data;
 }
@@ -345,12 +385,14 @@ function clearSWRCache(keys) {
   }
 }
 
+document.addEventListener('emie:identity-changing', invalidateApiSession);
 
 EMIE.registerActions({
   hasPermission,
   hasDataScope,
   fetchWithTimeout,
   authHeaders,
+  invalidateApiSession,
   apiGet,
   apiPost,
   uploadFile,

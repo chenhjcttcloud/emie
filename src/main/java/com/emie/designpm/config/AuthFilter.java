@@ -7,11 +7,14 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.server.PathContainer;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.ServletRequestPathUtils;
 
 /**
  * 简单认证过滤器。
@@ -25,21 +28,17 @@ public class AuthFilter implements Filter {
 
     /**
      * 全站 CSP（P3 加固）：
-     * - script-src 必须显式含 'unsafe-eval'：事件运行时（event-runtime.js）用 new Function
-     *   编译 data-emie-on* 处理器；若 script-src 回退到 default-src 'self'（无 unsafe-eval），
-     *   浏览器禁止 new Function 执行会导致全站点击失效（2026-08-16 生产回归根因）。
-     * - script-src-attr 'none'：禁止原生内联事件处理器（onclick= 等）注入，纵深防御；
-     *   data-emie-on* 是自定义属性，由 addEventListener + new Function 统一处理，不受影响。
+     * - 页面动作由 event-runtime.js 分派给已注册的处理器，脚本仅允许同源文件。
+     * - script-src-attr 'none' 禁止原生内联事件处理器（onclick= 等）。
      * - style-src 显式放行 'unsafe-inline'：前端（含 JS 模板字符串）有大量内联 style 属性，
      *   若省略该指令会回退到 default-src 'self' 反而破坏样式。
      * - img-src 显式允许 http(s)/data：safeImageSrc 允许外域图片（登录页/头部 logo、背景图）。
      * - /share/** 由 PublicShareController 自行设置分享页 CSP，此处跳过避免双头叠加歧义。
      */
-    private static final String SITE_CSP =
-            "default-src 'self'; script-src 'self' 'unsafe-eval'; script-src-attr 'none'; "
-                    + "style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; "
-                    + "frame-src 'self' blob:; "
-                    + "object-src 'none'; base-uri 'self'";
+    private static final String SITE_CSP = "default-src 'self'; script-src 'self'; script-src-attr 'none'; "
+            + "style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; "
+            + "frame-src 'self' blob:; "
+            + "object-src 'none'; base-uri 'self'";
 
     @Autowired
     public AuthFilter(PermissionService permissionService) {
@@ -57,12 +56,18 @@ public class AuthFilter implements Filter {
 
         HttpServletRequest req = (HttpServletRequest) request;
         HttpServletResponse res = (HttpServletResponse) response;
-        String path = req.getRequestURI();
 
         // 统一安全响应头。
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("X-Frame-Options", "SAMEORIGIN");
         res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+        String path;
+        try {
+            path = authorizationPath(req);
+        } catch (IllegalArgumentException ex) {
+            res.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            return;
+        }
         // 全站 CSP；/share/** 由 PublicShareController 设置分享页自身的 CSP（此处跳过）。
         if (!path.startsWith("/share/")) {
             res.setHeader("Content-Security-Policy", SITE_CSP);
@@ -73,7 +78,8 @@ public class AuthFilter implements Filter {
         }
 
         // 允许无需认证的路径
-        if (path.equals("/api/auth/login")
+        if (("POST".equals(req.getMethod()) && path.equals("/api/feishu/material-inbox/events"))
+                || path.equals("/api/auth/login")
                 || path.equals("/api/auth/logout")
                 || path.equals("/api/auth/feishu/callback")
                 || path.equals("/api/auth/feishu/config")
@@ -151,6 +157,15 @@ public class AuthFilter implements Filter {
         }
 
         chain.doFilter(request, response);
+    }
+
+    private static String authorizationPath(HttpServletRequest request) {
+        // 使用 MVC 的逐段匹配值处理转义和矩阵参数，保留原有路径分段。
+        return ServletRequestPathUtils.parse(request).pathWithinApplication().elements().stream()
+                .map(element -> element instanceof PathContainer.PathSegment segment
+                        ? segment.valueToMatch().replace("/", "%2F")
+                        : element.value())
+                .collect(Collectors.joining());
     }
 
     private String cookieToken(HttpServletRequest request) {

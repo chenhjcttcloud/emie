@@ -17,18 +17,20 @@
   扁平顶层包禁止再出现。
 - 不向上依赖：service 不依赖 controller；repository 不依赖 service/controller；
   entity 不依赖 controller。
-- controller 不得直连 repository —— 17 个历史违规冻结在 `CONTROLLERS_ALLOWED_TO_TOUCH_REPOSITORIES`
-  白名单，规则只禁新增。**修一个删一个，清零后把规则收紧成硬禁止。**
+- controller 的历史仓储依赖按[具体类对](../../src/test/resources/controller-repository-dependencies.txt)冻结。新增查询经 service。拆除旧依赖时同步缩减清单。
+- 月度归档从积分域定义的输入接口读取绩效数据，ArchUnit 拦截积分域直接依赖绩效域。
 - 跨业务域循环依赖：`feature_domains_are_free_of_cycles` 目前 `@Disabled`
   （100+ 处既有债，需要真正解耦），解耦后删 `@Disabled`。
 
 ### `ClassSizeCeilingTest`
 
 - 默认单类 ≤ 600 行。
-- 现存 6 个超标类（FeishuBaseService 1844、DefaultSubTaskCommandService 1695、
-  ProjectController 1377、ProjectService 1125、AdminService 950、SyncWorker 675）
-  冻结在 `FROZEN_CEILINGS`，各自以当前行数为上限——**只能变小不能变大**。
-  拆到 600 以下后从清单删除。
+- 历史超标类冻结在 [ClassSizeCeilingTest 的 `FROZEN_CEILINGS`](../../src/test/java/com/emie/designpm/architecture/ClassSizeCeilingTest.java)。低于 600 行后恢复默认上限。
+
+### `RouteInventoryTest`
+
+- 对比 Spring MVC 注册的 HTTP 方法和路径与[路由清单](../../src/test/resources/route-inventory.txt)。变更接口前定位调用方，并更新相应的权限、响应和流程用例。
+- [接口分类与设计规范](../api-crud-standards.md)负责说明业务归属和权限边界。完整路由以测试快照为准。
 
 ### CI 容器冒烟（`scripts/container-smoke.sh`）
 

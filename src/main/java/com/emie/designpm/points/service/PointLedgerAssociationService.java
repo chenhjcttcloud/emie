@@ -40,7 +40,8 @@ public class PointLedgerAssociationService {
                 LEFT JOIN point_appeals ap ON l.source_type='APPEAL'
                     AND ap.id=l.source_id AND ap.applicant_user_id=l.user_id
                 LEFT JOIN point_ledgers original ON original.id=ap.point_ledger_id AND original.user_id=l.user_id
-                LEFT JOIN sub_tasks t ON t.id=COALESCE(w.sub_task_id,original.sub_task_id)
+                LEFT JOIN sub_tasks t ON t.id=COALESCE(w.sub_task_id,original.sub_task_id,
+                    CASE WHEN l.source_type='MANUAL' THEN l.sub_task_id END)
                 LEFT JOIN projects p ON p.id=CASE WHEN l.source_type='MATERIAL_MARKET' THEN l.source_id ELSE t.project_id END
                 LEFT JOIN design_requirements dr ON l.source_type='DESIGN_REQUIREMENT' AND dr.id=l.source_id
             WHERE l.user_id=:userId AND l.id IN (:ids)

@@ -83,6 +83,7 @@ elif name == "ssh":
         state["current"] = "a" * 40
         state["activated"] = True
         save()
+        print("release_status=success")
     elif command.startswith("cat ") and command.endswith("/release-sha.txt'"):
         print(state.get("current", "b" * 40))
     else:
@@ -148,6 +149,26 @@ state_path.write_text(json.dumps(state))
 '''
 
 
+FAKE_EXTERNAL_HTTPS = r'''
+import argparse
+import json
+import os
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--url", required=True)
+parser.add_argument("--phase", choices=("preflight", "post-release"), required=True)
+args = parser.parse_args()
+fixture = Path(os.environ["RELEASE_FIXTURE"])
+state = json.loads((fixture / "state.json").read_text())
+with (fixture / "events.jsonl").open("a") as stream:
+    stream.write(json.dumps({"kind": "external_https", "phase": args.phase, "url": args.url}) + "\n")
+failed = state.get("external_https_failure") == args.phase
+print(f"external_https_status={'failed' if failed else 'passed'} phase={args.phase}")
+raise SystemExit(int(failed))
+'''
+
+
 class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="emie-release-fixture-")
@@ -159,6 +180,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         shutil.copyfile(REPOSITORY / "scripts/release-production.sh", scripts / "release-production.sh")
         (scripts / "release-production-remote.sh").write_text("fixture remote helper\n")
         (scripts / "verified-build.py").write_text(textwrap.dedent(FAKE_BUILD))
+        (scripts / "check-public-https.py").write_text(textwrap.dedent(FAKE_EXTERNAL_HTTPS))
         (self.root / "target").mkdir()
         (self.root / "target/design-pm-1.0.0.jar").write_bytes(b"unverified shared target\n")
         self.temporary_artifacts = self.fixture / "temporary artifacts"
@@ -197,10 +219,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
             timeout=15,
         )
 
-    def events(self, kind):
+    def events(self, kind=None):
         path = self.fixture / "events.jsonl"
         events = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-        return [event for event in events if event["kind"] == kind]
+        return events if kind is None else [event for event in events if event["kind"] == kind]
+
+    def external_phases(self):
+        return [event["phase"] for event in self.events("external_https")]
 
     def assert_cleaned(self):
         self.assertEqual([], list(self.temporary_artifacts.iterdir()))
@@ -226,6 +251,47 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(ARTIFACT).hexdigest(), upload[0]["sha256"])
         self.assertIn("app-" + TARGET_SHA + ".jar", upload[0]["destination"])
         self.assertEqual(1, len(self.events("activation")))
+        self.assert_cleaned()
+
+    def test_independent_https_checks_surround_the_release_switch(self):
+        result = self.run_release()
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("生产发布完成", result.stdout)
+        self.assertEqual(["preflight", "post-release"], self.external_phases())
+        self.assertEqual("external_https", self.events()[0]["kind"])
+        self.assertEqual(
+            ["https://production.fixture.invalid/"] * 2,
+            [event["url"] for event in self.events("external_https")],
+        )
+        relevant_kinds = {"external_https", "curl", "build", "upload", "activation"}
+        self.assertEqual(
+            ["external_https", "curl", "build", "upload", "upload", "activation", "external_https", "curl", "curl"],
+            [event["kind"] for event in self.events() if event["kind"] in relevant_kinds],
+        )
+
+    def test_failed_independent_preflight_blocks_remote_operations_and_build(self):
+        self.state["external_https_failure"] = "preflight"
+        result = self.run_release()
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("external_https_status=failed phase=preflight", result.stdout)
+        self.assertNotIn("生产发布完成", result.stdout)
+        self.assertEqual(["external_https"], [event["kind"] for event in self.events()])
+        self.assert_cleaned()
+
+    def test_failed_independent_post_check_reports_completed_switch_without_release_success(self):
+        self.state["external_https_failure"] = "post-release"
+        result = self.run_release()
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("release_status=success", result.stdout)
+        self.assertIn("生产已切换，独立外网验收未通过。", result.stdout)
+        self.assertNotIn("生产发布完成", result.stdout)
+        self.assertEqual(["preflight", "post-release"], self.external_phases())
+        self.assertEqual(1, len(self.events("activation")))
+        self.assertTrue(json.loads((self.fixture / "state.json").read_text())["activated"])
+        self.assertEqual("external_https", self.events()[-1]["kind"])
         self.assert_cleaned()
 
     def test_build_failure_blocks_upload_and_cleans_partial_artifact(self):
@@ -275,6 +341,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
         self.assertNotEqual(0, result.returncode, result.stdout)
         self.assertEqual(1, len(self.events("activation")))
+        self.assertEqual(["preflight"], self.external_phases())
         self.assert_cleaned()
 
     def test_scp_fallback_uses_the_same_verified_copy(self):
@@ -296,6 +363,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual([], self.events("build"))
         self.assertEqual([], self.events("upload"))
         self.assertEqual([], self.events("activation"))
+        self.assertEqual(["preflight"], self.external_phases())
         self.assert_cleaned()
 
     def test_already_running_target_skips_build_and_upload(self):
@@ -306,6 +374,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual([], self.events("build"))
         self.assertEqual([], self.events("upload"))
         self.assertEqual([], self.events("activation"))
+        self.assertEqual(["preflight"], self.external_phases())
         self.assert_cleaned()
 
 

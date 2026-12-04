@@ -27,7 +27,7 @@ public class PerformanceController {
 
     @GetMapping("/leaderboard")
     public List<Map<String, Object>> leaderboard(@RequestParam(required = false) String month) {
-        return service.leaderboard(month);
+        return service.activeDesignerLeaderboard(month);
     }
 
     @GetMapping("/designer-leaderboard")

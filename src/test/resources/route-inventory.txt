@@ -89,6 +89,7 @@ GET /api/point-governance/appeals
 GET /api/point-governance/archives
 GET /api/point-governance/po/me
 GET /api/point-governance/po/progress
+GET /api/point-governance/sub-tasks/{taskId}/manual-adjustments
 GET /api/point-program/forecasts
 GET /api/points/audit
 GET /api/points/categories
@@ -160,6 +161,7 @@ POST /api/design-requirements/{id}/feishu-chat/create
 POST /api/design-requirements/{id}/feishu-chat/dissolve
 POST /api/design-requirements/{id}/reject
 POST /api/design-requirements/{id}/terminate
+POST /api/feishu/material-inbox/events
 POST /api/files/library/upload
 POST /api/files/upload
 POST /api/image-library
@@ -243,6 +245,7 @@ PUT /api/performance/designer-targets/{userId}
 PUT /api/performance/monthly/{month}
 PUT /api/performance/standard
 PUT /api/point-governance/archives/{month}/{userId}
+PUT /api/point-governance/sub-tasks/{taskId}/manual-adjustments/{adjustmentId}
 PUT /api/points/market-eligibility/{userId}
 PUT /api/points/rules/{ruleCode}
 PUT /api/points/skills/{userId}

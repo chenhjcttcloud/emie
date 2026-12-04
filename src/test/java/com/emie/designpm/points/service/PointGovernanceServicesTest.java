@@ -6,8 +6,6 @@ import static org.mockito.Mockito.*;
 
 import com.emie.designpm.auth.AuthSession;
 import com.emie.designpm.entity.*;
-import com.emie.designpm.performance.repository.MonthlyPerformanceConfigRepository;
-import com.emie.designpm.performance.service.PerformanceService;
 import com.emie.designpm.points.repository.MonthlyPointArchiveRepository;
 import com.emie.designpm.points.repository.PoMonthlyProgressRepository;
 import com.emie.designpm.points.repository.PoPointLedgerRepository;
@@ -188,7 +186,8 @@ class PointGovernanceServicesTest {
     @Test
     void archiveProtectionIsDerivedAndArchivedRecordIsImmutable() {
         MonthlyPointArchiveRepository repo = mock(MonthlyPointArchiveRepository.class);
-        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo);
+        MonthlyPointArchiveService service = new MonthlyPointArchiveService(
+                repo, mock(StandardPointConfigRepository.class), mock(MonthlyPointArchiveSource.class));
         when(repo.findByMonthKeyAndUserId("2026-08", "u1")).thenReturn(Optional.empty());
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         MonthlyPointArchive a = service.save("2026-08", "u1", 80, 100, 60, true, 75d, session("admin", "admin"));
@@ -206,19 +205,11 @@ class PointGovernanceServicesTest {
     @Test
     void prepareWithSupplyShortageAppliesProtectionAndQuarterlyAverage() {
         MonthlyPointArchiveRepository repo = mock(MonthlyPointArchiveRepository.class);
-        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo);
-        PerformanceService performance = mock(PerformanceService.class);
         StandardPointConfigRepository standards = mock(StandardPointConfigRepository.class);
-        MonthlyPerformanceConfigRepository months = mock(MonthlyPerformanceConfigRepository.class);
-        service.dependencies(performance, standards, months);
-        MonthlyPerformanceConfig config = new MonthlyPerformanceConfig();
-        config.setMonthKey("2026-08");
-        config.setSupplyShortage(true);
-        when(months.findByMonthKey("2026-08")).thenReturn(Optional.of(config));
-        Map<String, Object> row = new HashMap<>();
-        row.put("userId", "u1");
-        row.put("points", 40);
-        when(performance.leaderboard("2026-08")).thenReturn(List.of(row));
+        MonthlyPointArchiveSource source = mock(MonthlyPointArchiveSource.class);
+        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo, standards, source);
+        when(source.archiveData("2026-08"))
+                .thenReturn(new MonthlyPointArchiveSource.MonthData(true, Map.of("u1", 40), Map.of()));
         StandardPointConfig standard = new StandardPointConfig();
         standard.setConfigCode("u1");
         standard.setPoints(100);
@@ -241,19 +232,11 @@ class PointGovernanceServicesTest {
     @Test
     void prepareWithoutSupplyShortageKeepsTargetAndNoProtection() {
         MonthlyPointArchiveRepository repo = mock(MonthlyPointArchiveRepository.class);
-        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo);
-        PerformanceService performance = mock(PerformanceService.class);
         StandardPointConfigRepository standards = mock(StandardPointConfigRepository.class);
-        MonthlyPerformanceConfigRepository months = mock(MonthlyPerformanceConfigRepository.class);
-        service.dependencies(performance, standards, months);
-        MonthlyPerformanceConfig config = new MonthlyPerformanceConfig();
-        config.setMonthKey("2026-08");
-        config.setSupplyShortage(false);
-        when(months.findByMonthKey("2026-08")).thenReturn(Optional.of(config));
-        Map<String, Object> row = new HashMap<>();
-        row.put("userId", "u1");
-        row.put("points", 90);
-        when(performance.leaderboard("2026-08")).thenReturn(List.of(row));
+        MonthlyPointArchiveSource source = mock(MonthlyPointArchiveSource.class);
+        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo, standards, source);
+        when(source.archiveData("2026-08"))
+                .thenReturn(new MonthlyPointArchiveSource.MonthData(false, Map.of("u1", 90), Map.of()));
         StandardPointConfig standard = new StandardPointConfig();
         standard.setConfigCode("u1");
         standard.setPoints(100);
@@ -270,22 +253,14 @@ class PointGovernanceServicesTest {
     @Test
     void prepareWithSupplyShortageButHighAttainmentSkipsQuarterlyAverage() {
         MonthlyPointArchiveRepository repo = mock(MonthlyPointArchiveRepository.class);
-        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo);
-        PerformanceService performance = mock(PerformanceService.class);
         StandardPointConfigRepository standards = mock(StandardPointConfigRepository.class);
-        MonthlyPerformanceConfigRepository months = mock(MonthlyPerformanceConfigRepository.class);
-        service.dependencies(performance, standards, months);
-        MonthlyPerformanceConfig config = new MonthlyPerformanceConfig();
-        config.setMonthKey("2026-08");
-        config.setSupplyShortage(true);
-        when(months.findByMonthKey("2026-08")).thenReturn(Optional.of(config));
-        Map<String, Object> row = new HashMap<>();
-        row.put("userId", "u1");
-        row.put("points", 80);
-        when(performance.leaderboard("2026-08")).thenReturn(List.of(row));
+        MonthlyPointArchiveSource source = mock(MonthlyPointArchiveSource.class);
+        MonthlyPointArchiveService service = new MonthlyPointArchiveService(repo, standards, source);
+        when(source.archiveData("2026-08"))
+                .thenReturn(new MonthlyPointArchiveSource.MonthData(true, Map.of("u1", 80), Map.of("u1", 100)));
         StandardPointConfig standard = new StandardPointConfig();
         standard.setConfigCode("u1");
-        standard.setPoints(100);
+        standard.setPoints(200);
         standard.setEnabled(true);
         when(standards.findAll()).thenReturn(List.of(standard));
         MonthlyPointArchive prev1 = archive("2026-07", 50, 100, true);
@@ -296,6 +271,7 @@ class PointGovernanceServicesTest {
         List<MonthlyPointArchive> result = service.prepare("2026-08", session("admin", "admin"));
         MonthlyPointArchive archived = result.get(0);
         assertTrue(archived.getInsufficientSupplyProtection());
+        assertEquals(100, archived.getTargetPoints());
         assertEquals(80d, archived.getQuarterlyAveragePoints(), .001);
     }
 

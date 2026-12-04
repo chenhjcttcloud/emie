@@ -4,19 +4,11 @@ import com.emie.designpm.admin.service.UserService;
 import com.emie.designpm.auth.AuthSession;
 import com.emie.designpm.dto.ProjectListQuery;
 import com.emie.designpm.entity.*;
-import com.emie.designpm.file.repository.FileRecordRepository;
 import com.emie.designpm.file.service.FileArchiveService;
-import com.emie.designpm.materialmarket.repository.DesignerMarketEligibilityRepository;
-import com.emie.designpm.notification.repository.NotificationRepository;
 import com.emie.designpm.notification.service.NotificationWorkflowService;
-import com.emie.designpm.points.repository.PointAdjustmentLedgerRepository;
-import com.emie.designpm.points.repository.PointAppealRepository;
-import com.emie.designpm.points.repository.PointLedgerRepository;
-import com.emie.designpm.points.service.PointsService;
 import com.emie.designpm.project.repository.ProjectRepository;
 import com.emie.designpm.project.repository.SubTaskDeliveryVersionRepository;
 import com.emie.designpm.project.repository.SubTaskRepository;
-import com.emie.designpm.project.repository.TaskWithdrawalRepository;
 import com.emie.designpm.reference.repository.IpOptionRepository;
 import com.emie.designpm.reference.repository.ProductCategoryRepository;
 import com.emie.designpm.sync.service.SyncQueueService;
@@ -31,7 +23,6 @@ import java.util.*;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -54,16 +45,6 @@ public class ProjectService {
     private final FileArchiveService fileArchiveService;
     private final ProjectAccessService projectAccessService;
     private final NotificationWorkflowService notificationWorkflowService;
-    private SubTaskAssignmentPolicy subTaskAssignmentPolicy;
-    private SubTaskInputPolicy subTaskInputPolicy;
-    private PointsService pointsService;
-    private DesignerMarketEligibilityRepository marketEligibilityRepository;
-    private TaskWithdrawalRepository taskWithdrawalRepository;
-    private PointAdjustmentLedgerRepository pointAdjustmentLedgerRepository;
-    private PointLedgerRepository pointLedgerRepository;
-    private PointAppealRepository pointAppealRepository;
-    private NotificationRepository notificationRepository;
-    private FileRecordRepository fileRecordRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ProjectNotifier notifier;
     private final ProjectScoringService projectScoringService;
@@ -92,57 +73,6 @@ public class ProjectService {
         this.notificationWorkflowService = notificationWorkflowService;
         this.notifier = new ProjectNotifier(notificationWorkflowService);
         this.projectScoringService = projectScoringService;
-    }
-
-    /** Optional setter keeps existing lightweight unit-test construction compatible. */
-    @Autowired(required = false)
-    void setPointsService(PointsService pointsService) {
-        this.pointsService = pointsService;
-    }
-
-    @Autowired(required = false)
-    void setMarketEligibilityRepository(DesignerMarketEligibilityRepository repository) {
-        this.marketEligibilityRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setTaskWithdrawalRepository(TaskWithdrawalRepository repository) {
-        this.taskWithdrawalRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setPointAdjustmentLedgerRepository(PointAdjustmentLedgerRepository repository) {
-        this.pointAdjustmentLedgerRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setPointLedgerRepository(PointLedgerRepository repository) {
-        this.pointLedgerRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setPointAppealRepository(PointAppealRepository repository) {
-        this.pointAppealRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setNotificationRepository(NotificationRepository repository) {
-        this.notificationRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setFileRecordRepository(FileRecordRepository repository) {
-        this.fileRecordRepository = repository;
-    }
-
-    @Autowired(required = false)
-    void setSubTaskAssignmentPolicy(SubTaskAssignmentPolicy policy) {
-        this.subTaskAssignmentPolicy = policy;
-    }
-
-    @Autowired(required = false)
-    void setSubTaskInputPolicy(SubTaskInputPolicy policy) {
-        this.subTaskInputPolicy = policy;
     }
 
     // ==================== Query ====================

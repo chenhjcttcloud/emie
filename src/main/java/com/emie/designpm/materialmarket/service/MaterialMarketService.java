@@ -419,7 +419,9 @@ public class MaterialMarketService {
         adoptionRecord.setAdoptionType(adoption);
         adoptionRecord.setSelectedBy(actorId);
         adoptions.save(adoptionRecord);
-        String ruleCode = "direct".equals(adoption) ? "M2" : "M1";
+        String ruleCode = "direct".equals(adoption)
+                ? PointRule.MATERIAL_DIRECT_ADOPTION_CODE
+                : PointRule.MATERIAL_DESIGN_ADOPTION_CODE;
         double points = pointRules == null
                 ? ("direct".equals(adoption) ? 20 : 10)
                 : pointRules

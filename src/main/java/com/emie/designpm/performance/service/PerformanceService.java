@@ -11,6 +11,7 @@ import com.emie.designpm.points.repository.PointAdjustmentLedgerRepository;
 import com.emie.designpm.points.repository.PointLedgerRepository;
 import com.emie.designpm.points.repository.PointRuleRepository;
 import com.emie.designpm.points.repository.StandardPointConfigRepository;
+import com.emie.designpm.points.service.MonthlyPointArchiveSource;
 import com.emie.designpm.project.repository.SubTaskRepository;
 import com.emie.designpm.util.TextEncodingUtil;
 import java.io.IOException;
@@ -22,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Transactional
-public class PerformanceService {
+public class PerformanceService implements MonthlyPointArchiveSource {
     private static final Set<String> DESIGNER_TASK_RULE_VERSIONS = Set.of("2.0", "3.0", "legacy", "unbound");
 
     private final PointLedgerRepository ledgers;
@@ -73,6 +74,15 @@ public class PerformanceService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> leaderboard(String month) {
+        return leaderboard(month, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> activeDesignerLeaderboard(String month) {
+        return leaderboard(month, true);
+    }
+
+    private List<Map<String, Object>> leaderboard(String month, boolean activeDesignersOnly) {
         YearMonth selected = month == null || month.isBlank() ? null : YearMonth.parse(month);
         LocalDateTime from = selected == null ? null : selected.atDay(1).atStartOfDay();
         LocalDateTime to =
@@ -90,8 +100,16 @@ public class PerformanceService {
         // 聚合结果为空即该月份没有积分，不回退扫描历史流水。
         Map<String, User> rankedUsers = sums.isEmpty()
                 ? Map.of()
-                : users.findByUserIdIn(sums.keySet()).stream().collect(Collectors.toMap(User::getUserId, user -> user));
+                : users.findByUserIdIn(sums.keySet()).stream()
+                        .filter(user -> !activeDesignersOnly
+                                || ("designer".equals(user.getRole())
+                                        && (user.getStatus() == null
+                                                || user.getStatus().isBlank()
+                                                || "active".equalsIgnoreCase(user.getStatus()))))
+                        .collect(Collectors.toMap(User::getUserId, user -> user));
+        // 展示榜只列在职设计师；历史核算保留离职、转岗和已删除账号的积分。
         return sums.entrySet().stream()
+                .filter(entry -> !activeDesignersOnly || rankedUsers.containsKey(entry.getKey()))
                 .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
                 .map(entry -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -102,6 +120,21 @@ public class PerformanceService {
                     return row;
                 })
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MonthData archiveData(String month) {
+        Map<String, Integer> earned = new HashMap<>();
+        for (Map<String, Object> row : leaderboard(month))
+            earned.put(String.valueOf(row.get("userId")), ((Number) row.get("points")).intValue());
+        boolean shortage = months.findByMonthKey(month)
+                .map(MonthlyPerformanceConfig::isSupplyShortage)
+                .orElse(false);
+        Map<String, Integer> targets = new LinkedHashMap<>();
+        for (MonthlyUserPointTarget target : userTargets.findByMonthKeyOrderByUserNameAscUserIdAsc(month))
+            targets.put(target.getUserId(), target.getTargetPoints());
+        return new MonthData(shortage, earned, targets);
     }
 
     @Transactional(readOnly = true)

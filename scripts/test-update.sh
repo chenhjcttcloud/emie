@@ -95,7 +95,16 @@ for asset in /js/bootstrap.js /js/core-runtime.js /css/app.css; do
   }
 done
 CHROME_BIN="${CHROME_BIN:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+if ! command -v npm >/dev/null 2>&1; then
+  echo '未找到 npm，无法执行浏览器验证' >&2; exit 1;
+fi
+if [[ ! -d "$BUILD_ROOT/scripts/modal-e2e/node_modules/playwright" ]]; then
+  (cd "$BUILD_ROOT/scripts/modal-e2e" && npm ci --silent)
+fi
 if [[ -x "$CHROME_BIN" ]]; then
+  if [[ -f "$BUILD_ROOT/scripts/modal-e2e/entry-smoke.mjs" ]]; then
+    CHROME_BIN="$CHROME_BIN" node "$BUILD_ROOT/scripts/modal-e2e/entry-smoke.mjs"
+  else
   smoke_dir="$(mktemp -d /tmp/emie-browser-smoke.XXXXXX)"
   if ! python3 - "$CHROME_BIN" "$smoke_dir" <<'PY'
 import os, signal, subprocess, sys, time
@@ -155,6 +164,7 @@ PY
     exit 1
   fi
   rm -rf "$smoke_dir"
+  fi
 else
   echo "未找到 Chrome，无法执行浏览器级检查: $CHROME_BIN" >&2
   exit 1
@@ -164,7 +174,11 @@ if command -v npm >/dev/null 2>&1; then
   (
     cd "$BUILD_ROOT/scripts/modal-e2e"
     if [[ ! -d node_modules/playwright ]]; then npm ci --silent; fi
-    npm test
+    if [[ -f run-regressions.mjs ]]; then
+      CHROME_BIN="$CHROME_BIN" npm test -- --reuse-verified --expected-jar-sha "$expected_jar_sha"
+    else
+      npm test
+    fi
   )
 else
   echo '未找到 npm，无法执行弹窗交互浏览器回归' >&2

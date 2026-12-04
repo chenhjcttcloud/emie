@@ -3,6 +3,7 @@ package com.emie.designpm.project.service;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.emie.designpm.entity.ActivityLog;
+import com.emie.designpm.entity.PointAdjustmentLedger;
 import com.emie.designpm.entity.PointLedger;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -24,7 +25,8 @@ class SubTaskPointViewTest {
                         ledger(2L, "LEGACY_MANUAL:APPROVAL:2", 0.3),
                         ledger(null, "A1:QUALITY", 0.4),
                         ledger(null, "A1:BASE", 0.5)),
-                versions);
+                versions,
+                List.of());
 
         assertEquals(1.5d, result.get("awardedPoints"));
         assertEquals(0.6d, result.get("basePoints"));
@@ -32,6 +34,27 @@ class SubTaskPointViewTest {
         assertEquals(0.4d, result.get("otherPoints"));
         assertEquals(0.9d, result.get("untrackedPoints"));
         assertEquals(true, result.get("hasUntrackedAwards"));
+    }
+
+    @Test
+    void existingManualDeductionReducesTaskNetWithoutChangingDeliveryOrHistoricalAwards() {
+        Map<String, Object> delivery = version(1L, 10d, true, null);
+        List<Map<String, Object>> versions = List.of(delivery);
+        List<PointLedger> original = List.of(ledger(null, "A1:BASE", 10d), ledger(1L, "LEGACY_MANUAL:APPROVAL:1", 10d));
+        PointAdjustmentLedger existingDeduction = new PointAdjustmentLedger();
+        existingDeduction.setPoints(-10d);
+
+        assertEquals(
+                20d, SubTaskPointView.summary(original, versions, List.of()).get("awardedPoints"));
+        var result = SubTaskPointView.summary(original, versions, List.of(existingDeduction));
+        SubTaskPointView.enrich(11L, versions, original, Map.of(), List.of());
+
+        assertEquals(10d, result.get("awardedPoints"));
+        assertEquals(20d, result.get("basePoints"));
+        assertEquals(-10d, result.get("manualAdjustmentPoints"));
+        assertEquals(10d, result.get("untrackedPoints"));
+        assertEquals(true, result.get("hasPositiveAwards"));
+        assertEquals(10d, delivery.get("awardedPoints"));
     }
 
     @Test

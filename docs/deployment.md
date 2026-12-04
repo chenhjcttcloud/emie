@@ -78,6 +78,8 @@ SERVER_DEPLOY_DIR=<DEPLOY_DIR>
 
 正式发布入口会拒绝脏工作区、错误分支、本地与远端提交不一致、非生产标识、当前生产不健康、JAR 校验不一致及生产配置缺失等情况。目标提交已经在生产运行时会直接退出，不重复构建或重启。
 
+发布预检和切换后验收分别通过 `scripts/check-public-https.py` 请求香港与波兰节点探测同一个公网 HTTPS 首页。两个节点均返回 HTTP 200 才通过，等待结果最多 30 秒，输出包含探测报告。应用版本及证书继续由发布流程的域名请求核对。[Check-Host API](https://check-host.net/about/api#http)
+
 ## 本地验证与构建复用
 
 完成本轮代码和交付文档后，执行一次完整本地验证：
@@ -91,6 +93,14 @@ SERVER_DEPLOY_DIR=<DEPLOY_DIR>
 `scripts/verified-build.py` 在忽略目录 `.codex-build/` 保存构建收据与私有日志，收据区分打包和完整测试两档。复用时重新校验构建输入、实际 Java/Maven 工具链、构建选项和 JAR SHA-256；构建加锁，源码在构建过程中变化则拒绝签发收据。完整测试产物可供日常打包复用，打包收据不能用于生产发布。固定测试源码时按归档后的 `BUILD_ROOT` 校验，不使用开发工作区的产物。收据不是发布授权。
 
 静态版本脚本按资源内容及已应用版本记录状态，重复检查不再递增相同资源版本；新编辑仍刷新对应引用与入口。仅改文档不会使应用构建失效，但每次标准本地更新仍执行容器与浏览器检查。缓存丢失时安全回退到重新构建/刷新版本。生产上传使用校验后独立保存的临时 JAR 副本，避免后续本地构建覆盖上传源文件。
+
+本地7组模拟浏览器交互回归由 `scripts/modal-e2e/run-regressions.mjs` 默认以2个并发进程执行，单组失败或超时会使整体失败。手工 `npm test` 始终实际运行全部回归；`--jobs 1` 可退回串行。
+
+标准 `test-update` 在容器、JAR、静态资源及真实 Chrome 入口均已通过后，可复用24小时内同一构建的7组成功交互回归。收据位于 `.codex-build/browser-regressions.json`，需源码、测试脚本、JAR、Node/Playwright/Chrome版本及相关运行参数均一致；失败、版本不可核验或输入变化时实际重跑。输出明确区分本次执行与复用，复用不替代每次重启后的健康和入口验证。新入口检查使用 Playwright 等待真实初始化完成，旧固定源码继续兼容原检查。
+
+`publish.sh --production/--all` 会把发布输出保存到权限0600的 `.codex-build/release-logs/`；实际切换成功后自动调用 `scripts/verify-production.py` 进行固定的只读生产验收。验收检查发布SHA/JAR、备份、容器/健康、公开配置与内外网静态资源，并用现有会话检查浏览器入口和工作台；禁止业务写入和模型调用。缺少可用会话或显式跳过浏览器时，结果标记为 `limited` 并列出缺失检查，不能将其视为完整登录验收通过。目标SHA已在线的幂等退出不要求生成新备份。单独调用 `release-production.sh` 仍只完成原子发布和基础检查，正式交付优先使用 `publish.sh`。
+
+编排输出 `publish_elapsed_seconds`，远端分别输出 `stop_seconds`、`start_and_health_seconds` 和 `post_check_seconds`，用以区分停止、启动就绪及最终核验的实际等待，不改变原有停机或回滚策略。
 
 ## 全局业务助手的模型配置
 
@@ -172,6 +182,7 @@ docker compose up -d --build
 当前本地测试及生产均为 Temurin 21.0.13+9。因对应版本 Docker 标签尚不可用，`docker/java-security/install-runtime.sh` 使用 Adoptium 官方发布包和固定 SHA-256 安装整个 JRE，支持 Linux x64/aarch64。`apply-security.sh` 保留 86 条中间证书阻止指纹，并按官方 https://ops.java/emudhra 移除 emSign Root CA - G1、G2、emSign ECC Root CA - G3、AAA Certificate Services 四个根主体（仅删除实际存在的条目，自动适配 Temurin 别名）。对应 CVE-2026-114820，不能仅凭升级到 21.0.13 判断根证书修复完成。
 
 生产安全镜像为 `emie-app-runtime:java21-cve-2026-114820-20261026_093431`，稳定标签 `emie-app-runtime:java21` 同步指向该镜像。旧容器 `emie-app-security-old-20261026_093431` 及旧镜像保留；受保护备份/审计目录为 `<DEPLOY_DIR>/security-updates/java-cve-2026-114820-20261026_093431/`。本次只更新 Java 运行时和证书，业务 JAR、环境、挂载及资源限制保持原样。
+
 
 ## 成长周报 OS 评分连接
 

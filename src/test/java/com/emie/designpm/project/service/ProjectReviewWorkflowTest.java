@@ -1268,6 +1268,7 @@ class ProjectReviewWorkflowTest {
         PointsService points = new PointsService(rules, ledgers, scoring);
         service.setPointsService(points);
         when(rules.findByRuleCode(ruleCode)).thenReturn(Optional.of(catalogRule));
+        when(rules.findByRuleCodeForBinding(ruleCode)).thenReturn(Optional.of(catalogRule));
         points.bindNewTaskRuleSnapshot(task, ruleCode);
         assertEquals(expectedBase, task.getBasePointSnapshot());
         assertEquals(catalogRule.getSmallChangeNote(), task.getSmallChangeNoteSnapshot());

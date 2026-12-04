@@ -408,6 +408,8 @@ function deliveryConfirmationText(version) {
 
 function renderTaskPointSummary(task, options = {}) {
   const summary = task.pointSummary;
+  const manualDeduction = Math.abs(Number(summary?.manualAdjustmentPoints) || 0);
+  const canLinkDeduction = EMIE.state.currentRole === 'admin' && summary?.hasPositiveAwards === true;
   const rounds = taskDeliveryRounds(task.deliveryVersions || [], task.rejectionRecords || []);
   const latest = rounds[rounds.length - 1];
   const pendingRequest = task.pendingChangeBonusRequestId;
@@ -433,11 +435,12 @@ function renderTaskPointSummary(task, options = {}) {
     `修改 ${deliveryPointNumber(summary.changePoints)} 分`,
     ...(Number(summary.otherPoints) ? [`其他 ${deliveryPointNumber(summary.otherPoints)} 分`] : []),
   ].join(' + ') : '';
-  return `<div class="task-point-summary"${summary ? ` data-awarded-points="${deliveryPointNumber(summary.awardedPoints)}"` : ''}>
+  return `<div class="task-point-summary" data-point-task-id="${escHtml(task.id)}"${summary ? ` data-awarded-points="${deliveryPointNumber(summary.awardedPoints)}"` : ''}>
     <div class="task-point-total"><span>累计已入账</span><strong>${summary ? `${deliveryPointNumber(summary.awardedPoints)}<small> 分</small>` : '记录待补充'}</strong>${rounds.length && options.historyLink !== false ? `<button type="button" class="task-point-history-link" data-emie-action="click:designer-history" data-task-id="${task.id}">交付与积分记录 ›</button>` : ''}</div>
-    ${breakdown ? `<div class="task-point-breakdown">${escHtml(breakdown)}</div>` : ''}
+    ${breakdown ? `<div class="task-point-breakdown">${escHtml(breakdown)}${manualDeduction ? ` − 手动扣回 ${deliveryPointNumber(manualDeduction)} 分` : ''}</div>` : ''}
     ${pending ? `<div class="task-point-pending">${escHtml(pending)}</div>` : latest ? `<div class="task-point-latest">最近：${escHtml(latest.label)} · ${escHtml(deliveryRoundStatus(latest))}</div>` : ''}
-    ${summary?.hasUntrackedAwards ? `<div class="task-point-note">其中历史未关联 ${deliveryPointNumber(summary.untrackedPoints)} 分，暂无法对应具体交付。</div>` : ''}
+    ${summary?.hasUntrackedAwards ? `<div class="task-point-note">原始发分中有 ${deliveryPointNumber(summary.untrackedPoints)} 分未关联具体交付。</div>` : ''}
+    ${canLinkDeduction ? `<div class="task-point-note"><button type="button" class="task-point-history-link" data-emie-action="click:designer-link-adjustment" data-task-id="${escHtml(task.id)}">关联已有扣分</button></div>` : ''}
   </div>`;
 }
 
@@ -510,11 +513,15 @@ function renderDeliveryRounds(versions, rejectionRecords = [], task = {},
   }).join('')}</div>` : '';
 }
 
-function openDeliveryHistory(taskId) {
-  if (document.getElementById('deliveryHistoryModal')) return;
+function findDeliveryTask(taskId) {
   const projectTask = EMIE.projectState.currentProjectDetail?.tasks?.find(item => Number(item.id) === Number(taskId));
   const dashboardTask = (EMIE.dashboardState.designerTaskCache || []).find(item => Number(item.id) === Number(taskId));
-  const task = document.getElementById('projectDetailModal') ? projectTask || dashboardTask : dashboardTask || projectTask;
+  return document.getElementById('projectDetailModal') ? projectTask || dashboardTask : dashboardTask || projectTask;
+}
+
+function openDeliveryHistory(taskId) {
+  if (document.getElementById('deliveryHistoryModal')) return;
+  const task = findDeliveryTask(taskId);
   if (!task) return;
   const versions = Array.isArray(task.deliveryVersions) ? task.deliveryVersions : [];
   const records = Array.isArray(task.rejectionRecords) ? task.rejectionRecords : [];
@@ -523,6 +530,106 @@ function openDeliveryHistory(taskId) {
   modal.id = 'deliveryHistoryModal';
   modal.innerHTML = `<div class="modal delivery-history-modal"><div class="modal-header"><button class="modal-close" data-emie-action="click:designer-history-close">✕</button><div class="modal-header-left"><div class="modal-title">交付与积分记录 · ${escHtml(task.name || '-')}</div><div class="delivery-history-hint">从最近一轮开始显示。每轮可查看成果、验收结果和旧版本。</div></div></div><div class="modal-body">${renderTaskPointSummary(task, { historyLink: false })}${renderTaskRejectionHistory(task)}${renderDeliveryRounds(versions, records, task) || '<div class="empty"><p>暂无交付记录</p></div>'}</div><div class="modal-footer"><button class="btn btn-primary" data-emie-action="click:designer-history-close">关闭</button></div></div>`;
   document.body.appendChild(modal);
+}
+
+const manualAdjustmentModalId = 'taskManualAdjustmentModal';
+const taskManualAdjustmentPath = taskId => `/point-governance/sub-tasks/${taskId}/manual-adjustments`;
+
+async function openTaskManualAdjustment(taskId) {
+  if (EMIE.state.currentRole !== 'admin' || document.getElementById(manualAdjustmentModalId)) return;
+  const task = findDeliveryTask(taskId);
+  if (!task?.pointSummary?.hasPositiveAwards) return;
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.id = manualAdjustmentModalId;
+  modal.dataset.taskId = taskId;
+  modal.dataset.projectId = task.projectId ?? EMIE.projectState.currentProjectDetail?.id ?? '';
+  modal.innerHTML = `<div class="modal">
+    <div class="modal-header"><div class="modal-header-left"><div class="modal-title">关联已有扣分</div><div class="modal-subtitle">${escHtml(task.name || '子任务')}</div></div><button class="modal-close" type="button" data-emie-action="click:designer-link-adjustment-close">✕</button></div>
+    <div class="modal-body">
+      <div data-adjustment-options role="status">正在加载扣分记录…</div>
+      <p class="task-detail-text" data-adjustment-reason aria-live="polite" hidden></p>
+      <p class="task-detail-text" data-adjustment-error role="alert" hidden></p>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" type="button" data-emie-action="click:designer-link-adjustment-close">关闭</button><button class="btn btn-primary" type="button" data-emie-action="click:designer-link-adjustment-submit" disabled>确认关联</button></div>
+  </div>`;
+  document.body.appendChild(modal);
+  const options = modal.querySelector('[data-adjustment-options]');
+  try {
+    const adjustments = await apiGet(taskManualAdjustmentPath(taskId), { fresh: true });
+    if (!modal.isConnected || modal.dataset.modalClosing === '1') return;
+    if (!adjustments.length) {
+      options.textContent = '暂无可关联的手动扣分记录。';
+      return;
+    }
+    options.removeAttribute('role');
+    options.innerHTML = `<label class="form-label" for="taskManualAdjustmentSelect">选择扣分记录</label>
+      <select class="form-select" id="taskManualAdjustmentSelect" data-emie-action="change:designer-link-adjustment-select">
+        <option value="">请选择</option>
+        ${adjustments.map(adjustment => {
+          const date = String(adjustment.createdAt ?? '时间未记录').replace('T', ' ').slice(0, 16);
+          const label = `${deliveryPointAmount(adjustment.points)} · ${date} · ${adjustment.userId} · #${adjustment.id}`;
+          return `<option value="${escHtml(adjustment.id)}" data-reason="${escHtml(adjustment.reason || '未填写')}">${escHtml(label)}</option>`;
+        }).join('')}
+      </select>
+      <p class="form-hint">关联后按扣回后的分数显示，使用已经入账的扣分记录。</p>`;
+  } catch (error) {
+    options.textContent = `扣分记录加载失败：${error.message}`;
+  }
+}
+
+function selectTaskManualAdjustment(select) {
+  const modal = select.closest('.modal-overlay');
+  const reason = modal.querySelector('[data-adjustment-reason]');
+  reason.hidden = !select.value;
+  reason.textContent = select.value ? `备注：${select.selectedOptions[0].dataset.reason}` : '';
+  modal.querySelector('[data-adjustment-error]').hidden = true;
+  modal.querySelector('[data-emie-action="click:designer-link-adjustment-submit"]').disabled = !select.value;
+}
+
+async function submitTaskManualAdjustment(button) {
+  const modal = button.closest('.modal-overlay');
+  const select = modal.querySelector('#taskManualAdjustmentSelect');
+  if (button.disabled || !select?.value) return;
+  const taskId = Number(modal.dataset.taskId);
+  const projectId = Number(modal.dataset.projectId);
+  const errorMessage = modal.querySelector('[data-adjustment-error]');
+  errorMessage.hidden = true;
+  select.disabled = button.disabled = true;
+  button.textContent = '关联中…';
+  try {
+    await EMIE.actions.apiPut(`${taskManualAdjustmentPath(taskId)}/${encodeURIComponent(select.value)}`, {});
+  } catch (error) {
+    errorMessage.textContent = `关联失败：${error.message}`;
+    errorMessage.hidden = false;
+    select.disabled = button.disabled = false;
+    button.textContent = '确认关联';
+    return;
+  }
+  closeM(manualAdjustmentModalId);
+  try {
+    await EMIE.actions.refreshAfterMutation(projectId);
+    await refreshVisibleTaskPointSummaries(projectId, taskId);
+  } catch (error) {
+    EMIE.actions.showSystemAlert('扣分已关联。请重新打开子任务查看积分。');
+  }
+}
+
+async function refreshVisibleTaskPointSummaries(projectId, taskId) {
+  const summaries = document.querySelectorAll(`[data-point-task-id="${taskId}"]`);
+  if (!summaries.length) return;
+  const projectModal = document.getElementById('projectDetailModal');
+  const detail = projectModal?.dataset.assistantProjectId === String(projectId)
+    ? EMIE.projectState.currentProjectDetail : await apiGet(`/projects/${projectId}`, { fresh: true });
+  const task = detail?.tasks?.find(item => Number(item.id) === taskId);
+  if (!task) return;
+  const cachedTask = (EMIE.dashboardState.designerTaskCache || []).find(item => Number(item.id) === taskId);
+  if (cachedTask) cachedTask.pointSummary = task.pointSummary;
+  summaries.forEach(summary => {
+    if (summary.closest('#projectDetailModal')) return;
+    const historyLink = Boolean(summary.querySelector('[data-emie-action="click:designer-history"]'));
+    summary.outerHTML = renderTaskPointSummary(task, { historyLink });
+  });
 }
 
 function renderSubTaskDetailBody(task, { projectId = task.projectId, projectStatus = task.projectStatus,
@@ -692,6 +799,10 @@ if (registerEventAction) {
   registerEventAction('designer-history-close', () => closeM('deliveryHistoryModal'));
   registerEventAction('designer-request-change', (_event, el) => EMIE.actions.openTaskChangeBonus(Number(el.dataset.projectId), Number(el.dataset.taskId)));
   registerEventAction('designer-history', (_event, el) => openDeliveryHistory(Number(el.dataset.taskId)));
+  registerEventAction('designer-link-adjustment', (_event, el) => openTaskManualAdjustment(Number(el.dataset.taskId)));
+  registerEventAction('designer-link-adjustment-close', () => closeM(manualAdjustmentModalId));
+  registerEventAction('designer-link-adjustment-select', (_event, el) => selectTaskManualAdjustment(el));
+  registerEventAction('designer-link-adjustment-submit', (_event, el) => submitTaskManualAdjustment(el));
   registerEventAction('designer-detail-project', (_event, el) => openProjectDetail(Number(el.dataset.projectId)));
   registerEventAction('designer-approve', (_event, el) =>
     taskApprove(Number(el.dataset.projectId), Number(el.dataset.taskId), el.dataset.projectType));

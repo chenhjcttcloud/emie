@@ -8,6 +8,7 @@ const escHtml = (...args) => EMIE.actions.escHtml(...args);
 const fmtSize = (...args) => EMIE.actions.fmtSize(...args);
 const handleFileUpload = (...args) => EMIE.actions.handleFileUpload(...args);
 const renderFileList = (...args) => EMIE.actions.renderFileList(...args);
+const MATERIAL_PAGE_SIZE = 12;
 let marketBannerTimer;
 let marketPostType = 'all';
 let packagingFlatImage = [];
@@ -190,7 +191,33 @@ function closeMaterialDetail() { document.getElementById('materialDetailModal')?
 async function deleteMaterial(id) { if (!await EMIE.actions.showSystemConfirm('确认删除这件作品吗？删除后不可恢复。')) return; try { await apiDelete(`/materials/${id}`); closeMaterialDetail(); await EMIE.actions.render(); } catch (e) { EMIE.actions.showSystemAlert('删除失败：' + e.message); } }
 async function unpublishMaterial(id) { if (!await EMIE.actions.showSystemConfirm('确认下架这件作品吗？下架后其他人将无法采纳。')) return; try { await apiPost(`/materials/${id}/withdraw`); closeMaterialDetail(); await EMIE.actions.render(); } catch (e) { EMIE.actions.showSystemAlert('下架失败：' + e.message); } }
 async function adoptMaterial(id, adoptionType) { try { const label = adoptionType === 'design' ? '设计采纳' : '直接采纳'; if (!await EMIE.actions.showSystemConfirm(`确认${label}并成立项目吗？采纳后不可更改。`)) return; await apiPost(`/materials/${id}/adopt`, { adoptionType }); closeMaterialDetail(); await EMIE.actions.render(); } catch (e) { EMIE.actions.showSystemAlert('采纳失败：' + e.message); } }
-async function toggleMaterialLike(id, sourceButton = null) { try { const result = await apiPost(`/materials/${id}/like`); const buttons = document.querySelectorAll(`.material-like-btn[data-material-id="${id}"]`); buttons.forEach(button => { button.classList.toggle('is-liked', Boolean(result.liked)); button.setAttribute('aria-label', result.liked ? '取消点赞' : '点赞'); const count = button.querySelector('span'); if (count) count.textContent = Number(result.likeCount || 0); else button.innerHTML = `♥ <span>${Number(result.likeCount || 0)}</span>`; button.classList.remove('like-pop'); void button.offsetWidth; button.classList.add('like-pop'); }); const burst = document.createElement('span'); burst.className = 'material-like-burst'; burst.textContent = result.liked ? '♥' : '♡'; (sourceButton || buttons[0])?.appendChild(burst); setTimeout(() => burst.remove(), 700); } catch (e) { EMIE.actions.showSystemAlert('点赞失败：' + e.message); } }
+async function toggleMaterialLike(id, sourceButton = null) {
+  try {
+    const result = await apiPost(`/materials/${id}/like`);
+    const liked = Boolean(result.liked);
+    const likeCount = Number(result.likeCount || 0);
+    const item = EMIE.materialState.items?.find(material => Number(material.id) === Number(id));
+    if (item) Object.assign(item, { likedByCurrentUser: liked, likeCount });
+    const buttons = document.querySelectorAll(`.material-like-btn[data-material-id="${id}"]`);
+    buttons.forEach(button => {
+      button.classList.toggle('is-liked', liked);
+      button.setAttribute('aria-label', liked ? '取消点赞' : '点赞');
+      const count = button.querySelector('span');
+      if (count) count.textContent = likeCount;
+      else button.innerHTML = `♥ <span>${likeCount}</span>`;
+      button.classList.remove('like-pop');
+      void button.offsetWidth;
+      button.classList.add('like-pop');
+    });
+    const burst = document.createElement('span');
+    burst.className = 'material-like-burst';
+    burst.textContent = liked ? '♥' : '♡';
+    (sourceButton || buttons[0])?.appendChild(burst);
+    setTimeout(() => burst.remove(), 700);
+  } catch (e) {
+    EMIE.actions.showSystemAlert('点赞失败：' + e.message);
+  }
+}
 
 async function openMaterialEdit(id) {
   try { const m = normalizeMaterial(await apiGet(`/materials/${id}`)); if (!isOwnMaterial(m) || m.selected || m.projectId) return EMIE.actions.showSystemAlert('已采纳作品不能修改'); renderMaterialUploadModal(m); } catch (e) { EMIE.actions.showSystemAlert('加载作品失败：' + e.message); }
@@ -299,12 +326,24 @@ async function submitFreeMaterial() {
 
 function materialStatus(m) { if (m.status === 'withdrawn') return 'withdrawn'; return (Array.isArray(m.adoptions) && m.adoptions.length) || m.selected || m.projectId || m.status === 'selected' ? 'selected' : 'available'; }
 
-function renderMaterialGrid(items) {
+function renderMaterialGrid(items, requestedPage) {
   const grid = document.getElementById('materialGrid');
   if (!grid) return;
-  grid.innerHTML = items.length
-    ? items.map(renderMaterialCard).join('')
+  const pageCount = Math.max(1, Math.ceil(items.length / MATERIAL_PAGE_SIZE));
+  const page = Math.min(pageCount, Math.max(1, requestedPage));
+  const start = (page - 1) * MATERIAL_PAGE_SIZE;
+  const visibleItems = items.slice(start, start + MATERIAL_PAGE_SIZE);
+  grid.innerHTML = visibleItems.length
+    ? visibleItems.map(renderMaterialCard).join('')
     : '<div class="market-empty"><div class="market-empty-icon">✦</div><h3>暂无匹配素材</h3><p>试试调整筛选条件或搜索关键词</p></div>';
+  const pagination = document.getElementById('materialPagination');
+  pagination.hidden = pageCount === 1;
+  pagination.querySelector('[role="status"]').textContent = `共 ${items.length} 条 · 第 ${page} / ${pageCount} 页`;
+  const [previous, next] = pagination.querySelectorAll('button');
+  previous.dataset.page = page - 1;
+  previous.disabled = page === 1;
+  next.dataset.page = page + 1;
+  next.disabled = page === pageCount;
 }
 
 function setMaterialStatusFilter(status) {
@@ -375,6 +414,16 @@ async function renderMaterialMarket(main) {
   const role = EMIE.state.currentRole;
   clearInterval(marketBannerTimer);
   main.innerHTML = `<section class="market-hero"><div class="market-hero-copy"><span class="market-eyebrow">EMIE CREATIVE MARKET</span><h1>让好创意，被看见</h1><p>发现团队里的灵感宝藏，把优秀设计快速变成产品。</p><div class="market-hero-actions">${role === 'designer' ? '<button class="btn market-primary-btn" data-emie-action="click:market-upload-modal">＋ 发布我的创意</button>' : '<span class="market-hint">浏览灵感，寻找下一个爆款</span>'}</div></div><div class="market-hero-art"><span>✦</span><span>◇</span><span>✧</span></div></section><div class="market-filter-tabs"><input type="hidden" id="materialAdoptionFilter" value="all"><input type="hidden" id="materialCategoryFilter" value="all"><div class="market-filter-tab-row"><span>采纳方式</span><div class="market-tab-list"><button class="is-active" data-emie-action="click:market-adoption-filter" data-market-adoption-filter="all">全部</button><button data-emie-action="click:market-adoption-filter" data-market-adoption-filter="available">待采纳</button><button data-emie-action="click:market-adoption-filter" data-market-adoption-filter="design">设计采纳</button><button data-emie-action="click:market-adoption-filter" data-market-adoption-filter="direct">直接采纳</button></div></div><div class="market-filter-tab-row"><span>作品分类</span><div class="market-tab-list"><button class="is-active" data-emie-action="click:market-category-filter" data-market-category-filter="all">全部分类</button><button data-emie-action="click:market-category-filter" data-market-category-filter="id">ID</button><button data-emie-action="click:market-category-filter" data-market-category-filter="visual">视觉</button><button data-emie-action="click:market-category-filter" data-market-category-filter="graphic">平面</button></div></div></div><div class="market-toolbar-row"><div class="market-filter-card"><div class="market-stats"><button type="button" data-emie-action="click:market-status-all"><strong id="marketTotal">—</strong><span>全部素材</span></button><button type="button" data-emie-action="click:market-status-available"><strong id="marketAvailable">—</strong><span>待采纳创意</span></button></div><div class="market-filter-fields"><label><span>IP</span><select id="materialIpFilter" class="form-select" data-emie-action="change:market-filter"><option value="">全部 IP</option></select></label><button class="btn btn-outline btn-sm market-filter-reset" data-emie-action="click:market-reset-filters">重置</button></div></div><div class="material-toolbar">${role === 'designer' ? '<button class="btn market-primary-btn market-upload-toolbar-btn" data-emie-action="click:market-upload-modal">＋ 发布我的创意</button>' : ''}<div class="market-search-wrap"><span>⌕</span><input id="materialSearch" class="form-input" placeholder="搜索标题、分类、IP、作者或设计构思" data-emie-action="input:market-filter"><button class="btn market-search-btn" data-emie-action="click:market-filter">搜索</button></div></div></div><div id="materialGrid" class="material-grid"><div class="market-empty"><div class="market-empty-icon">✦</div><h3>正在寻找灵感…</h3><p>素材广场马上为你呈现最新创意</p></div></div>`;
+  main.insertAdjacentHTML('beforeend', `
+    <nav id="materialPagination" aria-label="素材分页" hidden>
+      <div class="project-pagination">
+        <span role="status"></span>
+        <div>
+          <button type="button" class="btn btn-outline btn-sm" data-emie-action="click:market-page" aria-controls="materialGrid">上一页</button>
+          <button type="button" class="btn btn-outline btn-sm" data-emie-action="click:market-page" aria-controls="materialGrid">下一页</button>
+        </div>
+      </div>
+    </nav>`);
   main.querySelector('.market-hero-actions')?.remove();
   main.querySelector('.market-filter-tabs')?.insertAdjacentHTML('afterbegin', '<div class="market-filter-tab-row market-post-type-row"><span>素材类型</span><div class="market-tab-list"><button class="is-active" data-emie-action="click:market-type-filter" data-market-post-type="all">全部</button><button data-emie-action="click:market-type-filter" data-market-post-type="idea">创意单</button><button data-emie-action="click:market-type-filter" data-market-post-type="free">自由单</button></div></div>');
   main.querySelector('.market-filter-tabs')?.insertAdjacentHTML('beforeend', '<input type="hidden" id="materialFreeCategoryFilter" value="all"><div class="market-filter-tab-row" id="marketFreeCategoryFilters" hidden><span>自由单类型</span><div class="market-tab-list"><button class="is-active" data-emie-action="click:market-free-filter" data-market-free-category="all">全部</button><button data-emie-action="click:market-free-filter" data-market-free-category="product_concept">产品概念</button><button data-emie-action="click:market-free-filter" data-market-free-category="packaging_concept">包装概念</button><button data-emie-action="click:market-free-filter" data-market-free-category="brainstorming">集思广益</button></div></div>');
@@ -418,7 +467,7 @@ function initMarketBanners(banners) {
   start();
 }
 
-function filterMaterials() {
+function filterMaterials(page = 1) {
   const q = (document.getElementById('materialSearch')?.value || '').trim().toLowerCase();
   const adoption = document.getElementById('materialAdoptionFilter')?.value || 'all';
   const category = document.getElementById('materialCategoryFilter')?.value || 'all';
@@ -432,7 +481,7 @@ function filterMaterials() {
     const matchesCategory = isFree ? (marketPostType !== 'free' || freeCategory === 'all' || m.freeCategory === freeCategory) : (category === 'all' || m.category === category) && (!ip || m.ipName === ip);
     return matchesKeyword && matchesAdoption && matchesCategory;
   });
-  renderMaterialGrid(items);
+  renderMaterialGrid(items, page);
 }
 
 EMIE.registerActions({ renderMaterialMarket, openMaterialDetail, closeMaterialDetail, adoptMaterial, toggleMaterialLike, renderMaterialUploadModal, closeMaterialUpload, submitMaterialUpload, filterMaterials, setMaterialStatusFilter, setMaterialCategoryFilter, resetMaterialFilters, onMaterialIpChange, onMaterialAiToggle, toggleMaterialIpSubOption, handleMaterialRefImages, handleMaterialAttachments });
@@ -473,6 +522,12 @@ if (registerEventAction) {
   registerEventAction('market-adoption-filter', (_event, el) => setMaterialStatusFilter(el.dataset.marketAdoptionFilter));
   registerEventAction('market-category-filter', (_event, el) => setMaterialCategoryFilter(el.dataset.marketCategoryFilter));
   registerEventAction('market-filter', () => filterMaterials());
+  registerEventAction('market-page', (_event, el) => {
+    filterMaterials(Number(el.dataset.page));
+    const grid = document.getElementById('materialGrid');
+    grid.querySelector('.material-card')?.focus({ preventScroll: true });
+    grid.scrollIntoView({ block: 'start' });
+  });
   registerEventAction('market-reset-filters', () => resetMaterialFilters());
 }
 EMIE.registerModule('materialMarket', { renderMaterialMarket, openMaterialDetail, closeMaterialDetail, adoptMaterial, toggleMaterialLike, renderMaterialUploadModal, openMaterialEdit, deleteMaterial, unpublishMaterial, closeMaterialUpload, submitMaterialUpload, filterMaterials, setMaterialStatusFilter, setMaterialCategoryFilter, resetMaterialFilters, onMaterialIpChange, onMaterialAiToggle, toggleMaterialIpSubOption, handleMaterialRefImages, handleMaterialAttachments, packagingFlatImage, packagingFoldedImage });

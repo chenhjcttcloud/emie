@@ -24,7 +24,7 @@ class PointsServiceSnapshotTest {
         PointRule rule = new PointRule();
         rule.setRuleCode("D30_6");
         rule.setPoints(2.5d);
-        when(rules.findByRuleCode("D30_6")).thenReturn(Optional.of(rule));
+        when(rules.findByRuleCodeForBinding("D30_6")).thenReturn(Optional.of(rule));
         SubTask task = new SubTask();
         task.setId(90L);
         task.setDesignerId("designer-1");
@@ -121,7 +121,7 @@ class PointsServiceSnapshotTest {
     void disabledRuleCannotBeSelected() {
         PointRule rule = new PointRule();
         rule.setEnabled(false);
-        when(rules.findByRuleCode("DISABLED")).thenReturn(Optional.of(rule));
+        when(rules.findByRuleCodeForBinding("DISABLED")).thenReturn(Optional.of(rule));
         assertThrows(IllegalArgumentException.class, () -> service.bindRuleSnapshot(new SubTask(), "DISABLED"));
     }
 

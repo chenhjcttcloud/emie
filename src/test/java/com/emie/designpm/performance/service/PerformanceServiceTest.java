@@ -20,6 +20,41 @@ import org.junit.jupiter.api.Test;
 
 class PerformanceServiceTest {
     @Test
+    void monthlyArchiveInputsUseAccountingMonthTotalsAndExplicitTargets() {
+        var ledgers = mock(PointLedgerRepository.class);
+        var adjustments = mock(PointAdjustmentLedgerRepository.class);
+        var months = mock(MonthlyPerformanceConfigRepository.class);
+        var targets = mock(MonthlyUserPointTargetRepository.class);
+        var service = new PerformanceService(
+                ledgers,
+                adjustments,
+                mock(UserRepository.class),
+                mock(StandardPointConfigRepository.class),
+                months,
+                mock(SystemConfigRepository.class),
+                mock(SubTaskRepository.class),
+                mock(PointRuleRepository.class));
+        service.monthlyUserTargets(targets);
+        when(ledgers.sumPerformancePointsByMonth(eq("2026-08"), any(), any()))
+                .thenReturn(List.<Object[]>of(new Object[] {"d1", 41.25d}));
+        when(adjustments.sumPointsByMonth(eq("2026-08"), any(), any()))
+                .thenReturn(List.<Object[]>of(new Object[] {"d1", -2.5d}));
+        var month = new MonthlyPerformanceConfig();
+        month.setSupplyShortage(true);
+        when(months.findByMonthKey("2026-08")).thenReturn(Optional.of(month));
+        var target = new MonthlyUserPointTarget();
+        target.setUserId("d1");
+        target.setTargetPoints(110);
+        when(targets.findByMonthKeyOrderByUserNameAscUserIdAsc("2026-08")).thenReturn(List.of(target));
+
+        var inputs = service.archiveData("2026-08");
+
+        assertTrue(inputs.supplyShortage());
+        assertEquals(Map.of("d1", 38), inputs.earned());
+        assertEquals(Map.of("d1", 110), inputs.targets());
+    }
+
+    @Test
     void monthlyReportIncludesCompletedDesignRequirementsAndTheirDeliveryPoints() {
         PointLedgerRepository ledgers = mock(PointLedgerRepository.class);
         PointAdjustmentLedgerRepository adjustments = mock(PointAdjustmentLedgerRepository.class);

@@ -253,8 +253,9 @@ async function loadPublicConfig() {
 
 async function showApp() {
   // 登录回调、自动登录和用户连续点击可能同时触发渲染；同一时刻只允许一个首屏初始化流程。
-  if (EMIE.state.showAppInProgress) return;
-  EMIE.state.showAppInProgress = true;
+  const authUser = EMIE.state.authUser;
+  if (!authUser || EMIE.state.showAppInProgress === authUser) return;
+  EMIE.state.showAppInProgress = authUser;
   try {
     if (isPendingUser(EMIE.state.authUser)) {
       showPendingApproval();
@@ -306,6 +307,7 @@ async function showApp() {
         }
       }
     } catch(e) { /* ignore */ }
+    if (EMIE.state.authUser !== authUser) return;
     if (!EMIE.state.versionFocusBound) {
       window.addEventListener('focus', checkSystemVersion);
       document.addEventListener('visibilitychange', onVersionVisibilityChange);
@@ -330,6 +332,7 @@ async function showApp() {
       apiGet('/users').catch(() => ({})),
       apiGet('/auth/permissions').catch(() => null)
     ]);
+    if (EMIE.state.authUser !== authUser) return;
     EMIE.state.categories = categories;
     EMIE.state.complianceItems = compliance;
     EMIE.state.priceRanges = priceRanges;
@@ -343,12 +346,13 @@ async function showApp() {
     EMIE.state.permissionMode = capabilities?.mode || 'unavailable';
     // 用户列表加载后重新渲染切换器（否则下拉选项为空）
     await renderRoleSwitcher();
+    if (EMIE.state.authUser !== authUser) return;
     renderSidebar();
     render();
     openNotificationDeepLink();
     document.documentElement.dataset.appReady = 'authenticated';
   } finally {
-    EMIE.state.showAppInProgress = false;
+    if (EMIE.state.showAppInProgress === authUser) EMIE.state.showAppInProgress = false;
   }
 }
 

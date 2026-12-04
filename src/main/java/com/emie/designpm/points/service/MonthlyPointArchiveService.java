@@ -3,9 +3,7 @@ package com.emie.designpm.points.service;
 import com.emie.designpm.admin.service.PermissionCatalog;
 import com.emie.designpm.auth.AuthSession;
 import com.emie.designpm.entity.MonthlyPointArchive;
-import com.emie.designpm.performance.repository.MonthlyPerformanceConfigRepository;
-import com.emie.designpm.performance.repository.MonthlyUserPointTargetRepository;
-import com.emie.designpm.performance.service.PerformanceService;
+import com.emie.designpm.entity.StandardPointConfig;
 import com.emie.designpm.points.repository.MonthlyPointArchiveRepository;
 import com.emie.designpm.points.repository.StandardPointConfigRepository;
 import java.time.*;
@@ -16,25 +14,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MonthlyPointArchiveService {
     private final MonthlyPointArchiveRepository archives;
-    private PerformanceService performance;
-    private StandardPointConfigRepository standards;
-    private MonthlyPerformanceConfigRepository months;
-    private MonthlyUserPointTargetRepository userTargets;
+    private final StandardPointConfigRepository standards;
+    private final MonthlyPointArchiveSource source;
 
-    public MonthlyPointArchiveService(MonthlyPointArchiveRepository a) {
-        archives = a;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void dependencies(PerformanceService p, StandardPointConfigRepository s, MonthlyPerformanceConfigRepository m) {
-        performance = p;
-        standards = s;
-        months = m;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void monthlyUserTargets(MonthlyUserPointTargetRepository u) {
-        userTargets = u;
+    public MonthlyPointArchiveService(
+            MonthlyPointArchiveRepository archives,
+            StandardPointConfigRepository standards,
+            MonthlyPointArchiveSource source) {
+        this.archives = archives;
+        this.standards = standards;
+        this.source = source;
     }
 
     @Transactional
@@ -91,29 +80,20 @@ public class MonthlyPointArchiveService {
     public List<MonthlyPointArchive> prepare(String month, AuthSession s) {
         admin(s);
         month(month);
-        if (performance == null || standards == null || months == null) throw new IllegalStateException("归档计算服务暂不可用");
         YearMonth ym = YearMonth.parse(month);
-        Map<String, Integer> earned = new HashMap<>();
-        for (Map<String, Object> row : performance.leaderboard(month))
-            earned.put(String.valueOf(row.get("userId")), ((Number) row.get("points")).intValue());
-        boolean shortage = months.findByMonthKey(month)
-                .map(com.emie.designpm.entity.MonthlyPerformanceConfig::isSupplyShortage)
-                .orElse(false);
+        var inputs = source.archiveData(month);
+        boolean shortage = inputs.supplyShortage();
         Map<String, Integer> targets = new LinkedHashMap<>();
-        for (com.emie.designpm.entity.StandardPointConfig standard : standards.findAll()) {
+        for (StandardPointConfig standard : standards.findAll()) {
             if (!standard.isEnabled()) continue;
             targets.put(standard.getConfigCode(), standard.getPoints());
         }
-        if (userTargets != null) {
-            for (com.emie.designpm.entity.MonthlyUserPointTarget t :
-                    userTargets.findByMonthKeyOrderByUserNameAscUserIdAsc(month))
-                targets.put(t.getUserId(), t.getTargetPoints());
-        }
+        targets.putAll(inputs.targets());
         List<MonthlyPointArchive> result = new ArrayList<>();
         for (Map.Entry<String, Integer> entry : targets.entrySet()) {
             String userId = entry.getKey();
             int target = entry.getValue();
-            int actual = earned.getOrDefault(userId, 0);
+            int actual = inputs.earned().getOrDefault(userId, 0);
             List<MonthlyPointArchive> previous = new ArrayList<>();
             for (int offset = 1; offset <= 2; offset++)
                 archives.findByMonthKeyAndUserId(ym.minusMonths(offset).toString(), userId)

@@ -6,16 +6,19 @@ import com.emie.designpm.auth.AuthSession;
 import com.emie.designpm.dto.ProjectDetailDTO;
 import com.emie.designpm.dto.TaskDetailDTO;
 import com.emie.designpm.entity.ActivityLog;
+import com.emie.designpm.entity.PointAdjustmentLedger;
 import com.emie.designpm.entity.PointLedger;
 import com.emie.designpm.entity.Project;
 import com.emie.designpm.entity.SubTask;
 import com.emie.designpm.entity.SubTaskRejectionCycle;
+import com.emie.designpm.points.repository.PointAdjustmentLedgerRepository;
 import com.emie.designpm.points.repository.PointLedgerRepository;
 import com.emie.designpm.project.repository.SubTaskRejectionCycleRepository;
 import com.emie.designpm.project.repository.SubTaskRepository;
 import com.emie.designpm.scoring.repository.ScoringRepository;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -47,6 +50,9 @@ public class ProjectViewSupport {
 
     @Autowired(required = false)
     private PointLedgerRepository pointLedgerRepository;
+
+    @Autowired(required = false)
+    private PointAdjustmentLedgerRepository pointAdjustmentLedgerRepository;
 
     @Autowired(required = false)
     private SubTaskRejectionCycleRepository rejectionCycleRepository;
@@ -82,10 +88,8 @@ public class ProjectViewSupport {
         Map<Long, List<Map<String, Object>>> deliveriesByTask = Optional.ofNullable(
                         subTaskCommandService.getDeliveryVersionsByTaskIds(taskIds))
                 .orElse(Map.of());
-        Map<Long, List<PointLedger>> ledgersByTask = pointLedgerRepository == null
-                ? Map.of()
-                : pointLedgerRepository.findBySubTaskIdIn(taskIds).stream()
-                        .collect(Collectors.groupingBy(PointLedger::getSubTaskId));
+        Map<Long, List<PointLedger>> ledgersByTask = loadPointLedgers(taskIds);
+        var adjustmentsByTask = loadManualAdjustments(ledgersByTask.keySet());
         Rejections rejections = loadRejections(taskIds, taskProjectIds(tasks));
         return tasks.stream()
                 .map(task -> {
@@ -147,7 +151,12 @@ public class ProjectViewSupport {
                     item.put("deliveryVersions", history.deliveries());
                     item.put("relation", session.userId().equals(task.getDesignerId()) ? "assignee" : "publisher");
                     List<PointLedger> ledgers = ledgersByTask.getOrDefault(task.getId(), List.of());
-                    item.put("pointSummary", SubTaskPointView.summary(ledgers, history.deliveries()));
+                    item.put(
+                            "pointSummary",
+                            SubTaskPointView.summary(
+                                    ledgers,
+                                    history.deliveries(),
+                                    adjustmentsByTask.getOrDefault(task.getId(), List.of())));
                     item.put(
                             "issuedPoints",
                             ledgers.stream()
@@ -174,6 +183,7 @@ public class ProjectViewSupport {
                 .toList();
         List<Long> taskIds = tasks.stream().map(SubTask::getId).toList();
         Map<Long, List<PointLedger>> ledgersByTask = loadPointLedgers(taskIds);
+        var adjustmentsByTask = loadManualAdjustments(ledgersByTask.keySet());
         Map<Long, List<Map<String, Object>>> deliveriesByTask = Optional.ofNullable(
                         subTaskCommandService.getDeliveryVersionsByTaskIds(
                                 tasks.stream().map(SubTask::getId).toList()))
@@ -232,7 +242,9 @@ public class ProjectViewSupport {
                     item.put(
                             "pointSummary",
                             SubTaskPointView.summary(
-                                    ledgersByTask.getOrDefault(task.getId(), List.of()), history.deliveries()));
+                                    ledgersByTask.getOrDefault(task.getId(), List.of()),
+                                    history.deliveries(),
+                                    adjustmentsByTask.getOrDefault(task.getId(), List.of())));
                     String uid = session.userId();
                     item.put("relation", uid.equals(task.getPublisherId()) ? "publisher" : "department_member");
                     item.put("relationLabel", uid.equals(task.getPublisherId()) ? "我发布的任务" : "部门成员关联任务");
@@ -366,6 +378,7 @@ public class ProjectViewSupport {
                         subTaskCommandService.getDeliveryVersionsByTaskIds(taskIds))
                 .orElse(Map.of());
         Map<Long, List<PointLedger>> ledgersByTask = loadPointLedgers(taskIds);
+        var adjustmentsByTask = loadManualAdjustments(ledgersByTask.keySet());
         Map<Long, List<Map<String, Object>>> scoringMap = preloadedScoring != null ? preloadedScoring : new HashMap<>();
         if (preloadedScoring == null && !taskIds.isEmpty()) {
             scoringRepository.findBySubTaskIds(taskIds).forEach(sr -> {
@@ -411,7 +424,9 @@ public class ProjectViewSupport {
                             });
                     taskDto.setDeliveryVersions(history.deliveries());
                     taskDto.setPointSummary(SubTaskPointView.summary(
-                            ledgersByTask.getOrDefault(t.getId(), List.of()), history.deliveries()));
+                            ledgersByTask.getOrDefault(t.getId(), List.of()),
+                            history.deliveries(),
+                            adjustmentsByTask.getOrDefault(t.getId(), List.of())));
                     return taskDto;
                 })
                 .collect(Collectors.toList()));
@@ -552,5 +567,11 @@ public class ProjectViewSupport {
         if (pointLedgerRepository == null || taskIds.isEmpty()) return Map.of();
         return pointLedgerRepository.findBySubTaskIdIn(taskIds).stream()
                 .collect(Collectors.groupingBy(PointLedger::getSubTaskId));
+    }
+
+    private Map<Long, List<PointAdjustmentLedger>> loadManualAdjustments(Collection<Long> taskIds) {
+        if (pointAdjustmentLedgerRepository == null || taskIds.isEmpty()) return Map.of();
+        return pointAdjustmentLedgerRepository.findBySourceTypeAndSubTaskIdIn("MANUAL", taskIds).stream()
+                .collect(Collectors.groupingBy(PointAdjustmentLedger::getSubTaskId));
     }
 }

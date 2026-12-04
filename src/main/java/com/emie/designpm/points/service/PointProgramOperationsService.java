@@ -3,6 +3,7 @@ package com.emie.designpm.points.service;
 import com.emie.designpm.admin.service.PermissionCatalog;
 import com.emie.designpm.auth.AuthSession;
 import com.emie.designpm.entity.*;
+import com.emie.designpm.points.repository.PointRuleRepository;
 import com.emie.designpm.points.repository.PointTaskForecastRepository;
 import java.time.*;
 import java.util.*;
@@ -12,9 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PointProgramOperationsService {
     private final PointTaskForecastRepository forecasts;
+    private final PointRuleRepository rules;
 
-    public PointProgramOperationsService(PointTaskForecastRepository f) {
-        forecasts = f;
+    public PointProgramOperationsService(PointTaskForecastRepository forecasts, PointRuleRepository rules) {
+        this.forecasts = forecasts;
+        this.rules = rules;
     }
 
     @Transactional
@@ -26,10 +29,16 @@ public class PointProgramOperationsService {
                 ? new PointTaskForecast()
                 : forecasts.findById(id).orElseThrow(() -> new IllegalArgumentException("预测不存在"));
         if ("PUBLISHED".equals(f.getStatus())) throw new IllegalStateException("已发布预测不可直接修改");
+        String ruleCode = blank(rule) ? null : rule.trim().toUpperCase(Locale.ROOT);
+        if (ruleCode != null
+                && !ruleCode.equalsIgnoreCase(f.getPointRuleCode())
+                && rules.findByRuleCodeForBinding(ruleCode).isEmpty()) {
+            throw new IllegalArgumentException("积分规则不存在或已删除");
+        }
         f.setMonthKey(month);
         f.setTitle(cut(title, 200));
         f.setDescription(cut(description, 5000));
-        f.setPointRuleCode(blank(rule) ? null : rule.trim().toUpperCase());
+        f.setPointRuleCode(ruleCode);
         f.setEstimatedCount(count == null || count < 1 ? 1 : count);
         return forecasts.save(f);
     }

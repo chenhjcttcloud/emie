@@ -1,24 +1,24 @@
-import './core-runtime.js?v=329';
-import './event-runtime.js?v=269';
-import './core-auth.js?v=428';
-import './core-identity.js?v=498';
+import './core-runtime.js?v=330';
+import './event-runtime.js?v=270';
+import './core-auth.js?v=429';
+import './core-identity.js?v=499';
 import './core-shell.js?v=521';
 import './core-ui.js?v=524';
 import './core.js?v=147';
-import './dashboard-projects.js?v=515';
+import './dashboard-projects.js?v=516';
 import './dashboard-home.js?v=627';
-import './dashboard-lists.js?v=434';
+import './dashboard-lists.js?v=435';
 import './dashboard-scoring.js?v=346';
 import './dashboard-points.js?v=389';
-import './dashboard-designer.js?v=619';
+import './dashboard-designer.js?v=620';
 import './dashboard.js?v=219';
-import './material-market.js?v=163';
+import './material-market.js?v=164';
 import './image-library.js?v=117';
 import './project-uploads.js?v=503';
 import './project-form.js?v=459';
 import './project-detail.js?v=688';
 import './project-file-picker.js?v=1';
-import './project-tasks.js?v=711';
+import './project-tasks.js?v=712';
 import './project-sharing.js?v=264';
 import './projects.js?v=148';
 // 管理模块只在进入对应页面时下载；保留原有版本号作为缓存边界。
@@ -73,7 +73,7 @@ async function loadViewModules(view) {
 
 import './files.js?v=304';
 import './business-assistant-position.js?v=3';
-import './business-assistant.js?v=19';
+import './business-assistant.js?v=20';
 
 const EMIE = window.EMIE;
 EMIE.loadViewModules = loadViewModules;

@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
@@ -280,7 +281,8 @@ public class PointsService {
             throw new IllegalArgumentException("请选择积分规则");
         }
         String ruleCode = normalizedRuleCode(requestedRuleCode);
-        PointRule rule = rules.findByRuleCode(ruleCode).orElseThrow(() -> new IllegalArgumentException("积分规则不存在或已删除"));
+        PointRule rule =
+                rules.findByRuleCodeForBinding(ruleCode).orElseThrow(() -> new IllegalArgumentException("积分规则不存在或已删除"));
         if (!rule.isEnabled()) throw new IllegalArgumentException("积分规则已停用，请重新选择");
         if (!validPoints(rule.getPoints())) throw new IllegalArgumentException("积分规则基础分无效");
         if (ruleCode.startsWith(PointRule.VISUAL_V3_PREFIX)
@@ -339,7 +341,7 @@ public class PointsService {
     }
 
     private String normalizedRuleCode(String ruleCode) {
-        return ruleCode == null ? "" : ruleCode.trim().toUpperCase();
+        return ruleCode == null ? "" : ruleCode.trim().toUpperCase(Locale.ROOT);
     }
 
     @Transactional(readOnly = true)
@@ -388,7 +390,16 @@ public class PointsService {
             Double qualityTopRatio,
             Double maxTotalMultiplier,
             Boolean countInPerformance) {
-        PointRule rule = rules.findByRuleCode(ruleCode).orElseThrow(() -> new IllegalArgumentException("积分规则不存在"));
+        String code = normalizedRuleCode(ruleCode);
+        PointRule rule = rules.findByRuleCodeForUpdate(code).orElseThrow(() -> new IllegalArgumentException("积分规则不存在"));
+        if (Boolean.FALSE.equals(enabled) && isMaterialAdoptionRule(code)) {
+            throw new IllegalArgumentException("素材采纳依赖此积分规则，不能停用");
+        }
+        if (rule.getRuleCode().startsWith(PointRule.VISUAL_V3_PREFIX)
+                && ((category != null && category.trim().isBlank())
+                        || (subcategory != null && subcategory.trim().isBlank()))) {
+            throw new IllegalArgumentException("3.0 积分规则的工作大类和二级分类不能为空");
+        }
         if (points != null) {
             if (points < 0) throw new IllegalArgumentException("积分不能小于 0");
             rule.setPoints(points);
@@ -432,6 +443,9 @@ public class PointsService {
             throw new IllegalArgumentException("规则编号不能为空");
         }
         if (!code.matches("[A-Z0-9_-]{1,80}")) throw new IllegalArgumentException("规则编号仅支持字母、数字、下划线和短横线");
+        if (code.startsWith(PointRule.VISUAL_V3_PREFIX)) {
+            throw new IllegalArgumentException("3.0 积分规则编号保留给版本迁移，不能手工新增");
+        }
         if (rules.findByRuleCode(code).isPresent()) throw new IllegalArgumentException("积分规则编号已存在");
         if (rule.getPoints() == null) rule.setPoints(0d);
         if (rule.getPoints() < 0) throw new IllegalArgumentException("积分不能小于0");
@@ -452,8 +466,19 @@ public class PointsService {
     }
 
     public void deleteRule(String ruleCode) {
-        PointRule rule = rules.findByRuleCode(normalizedRuleCode(ruleCode))
-                .orElseThrow(() -> new IllegalArgumentException("积分规则不存在"));
+        String code = normalizedRuleCode(ruleCode);
+        PointRule rule = rules.findByRuleCodeForUpdate(code).orElseThrow(() -> new IllegalArgumentException("积分规则不存在"));
+        if (isMaterialAdoptionRule(code) || code.startsWith(PointRule.VISUAL_V3_PREFIX)) {
+            throw new IllegalArgumentException("系统积分规则不能删除");
+        }
+        if (rules.isReferenced(code)) {
+            throw new IllegalArgumentException("此积分规则已被业务或历史记录引用，仅可停用");
+        }
         rules.delete(rule);
+    }
+
+    private static boolean isMaterialAdoptionRule(String code) {
+        return PointRule.MATERIAL_DESIGN_ADOPTION_CODE.equals(code)
+                || PointRule.MATERIAL_DIRECT_ADOPTION_CODE.equals(code);
     }
 }

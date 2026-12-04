@@ -28,6 +28,7 @@ class PointLedgerAssociationServiceTest {
         jdbc.execute("CREATE TABLE point_ledgers(id BIGINT,user_id VARCHAR(100),sub_task_id BIGINT)");
         jdbc.execute(
                 "CREATE TABLE point_adjustment_ledgers(id BIGINT,user_id VARCHAR(100),source_type VARCHAR(40),source_id BIGINT)");
+        jdbc.execute("ALTER TABLE point_adjustment_ledgers ADD COLUMN sub_task_id BIGINT");
         jdbc.execute("CREATE TABLE task_withdrawals(id BIGINT,user_id VARCHAR(100),sub_task_id BIGINT)");
         jdbc.execute("CREATE TABLE point_appeals(id BIGINT,applicant_user_id VARCHAR(100),point_ledger_id BIGINT)");
         jdbc.execute("CREATE TABLE design_requirements(id BIGINT,name VARCHAR(100))");
@@ -39,7 +40,7 @@ class PointLedgerAssociationServiceTest {
     @Test
     void queriesOnlyRequestedRowsOwnedByTheSignedInUserEvenWithForeignIds() {
         jdbc.execute(
-                "INSERT INTO point_adjustment_ledgers VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d2','MATERIAL_MARKET',101),(3,'d1','MATERIAL_MARKET',100)");
+                "INSERT INTO point_adjustment_ledgers(id,user_id,source_type,source_id) VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d2','MATERIAL_MARKET',101),(3,'d1','MATERIAL_MARKET',100)");
         var associations = service.associations("d1", List.of(1L, 2L), List.of(1L, 2L));
         assertEquals(java.util.Set.of("L-1", "A-1"), associations.keySet());
         assertEquals(
@@ -56,11 +57,13 @@ class PointLedgerAssociationServiceTest {
         jdbc.execute("INSERT INTO task_withdrawals VALUES(1,'d1',10),(2,'d2',11)");
         jdbc.execute("INSERT INTO point_appeals VALUES(1,'d1',1),(2,'d2',2),(3,'d1',2)");
         jdbc.execute(
-                "INSERT INTO point_adjustment_ledgers VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d1','DESIGN_REQUIREMENT',100),(3,'d1','TASK_WITHDRAWAL',1),(4,'d1','APPEAL',1),(5,'d1','MANUAL',100),(6,'d1','PO_PROGRESS',100),(7,'d1','MATERIAL_FREE_RATING',100),(8,'d2','MATERIAL_MARKET',100),(9,'d1','TASK_WITHDRAWAL',2),(10,'d1','APPEAL',2),(11,'d1','APPEAL',3)");
-        var associations = service.associations("d1", List.of(), List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L));
+                "INSERT INTO point_adjustment_ledgers(id,user_id,source_type,source_id) VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d1','DESIGN_REQUIREMENT',100),(3,'d1','TASK_WITHDRAWAL',1),(4,'d1','APPEAL',1),(5,'d1','MANUAL',100),(6,'d1','PO_PROGRESS',100),(7,'d1','MATERIAL_FREE_RATING',100),(8,'d2','MATERIAL_MARKET',100),(9,'d1','TASK_WITHDRAWAL',2),(10,'d1','APPEAL',2),(11,'d1','APPEAL',3),(12,'d1','MANUAL',101)");
+        jdbc.execute("UPDATE point_adjustment_ledgers SET sub_task_id=10 WHERE id IN (6,12)");
+        var associations =
+                service.associations("d1", List.of(), List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L));
         assertEquals(Map.of("projectId", 100L, "projectName", "本人项目"), associations.get("A-1"));
         assertEquals(Map.of("requirementId", 100L, "requirementName", "设计需求"), associations.get("A-2"));
-        for (String key : List.of("A-3", "A-4")) {
+        for (String key : List.of("A-3", "A-4", "A-12")) {
             assertEquals(100L, associations.get(key).get("projectId"));
             assertEquals(10L, associations.get(key).get("subTaskId"));
             assertEquals("本人任务", associations.get(key).get("subTaskName"));
@@ -76,7 +79,7 @@ class PointLedgerAssociationServiceTest {
         jdbc.execute("DELETE FROM projects WHERE id=100");
         jdbc.execute("INSERT INTO point_ledgers VALUES(4,'d1',999)");
         jdbc.execute(
-                "INSERT INTO point_adjustment_ledgers VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d1','DESIGN_REQUIREMENT',999)");
+                "INSERT INTO point_adjustment_ledgers(id,user_id,source_type,source_id) VALUES(1,'d1','MATERIAL_MARKET',100),(2,'d1','DESIGN_REQUIREMENT',999)");
         var associations = service.associations("d1", List.of(1L, 4L), List.of(1L, 2L));
         assertEquals(Map.of("subTaskName", "本人任务"), associations.get("L-1"));
         assertEquals(Map.of(), associations.get("L-4"));

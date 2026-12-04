@@ -28,13 +28,14 @@ public class PointAuditService {
         LEFT JOIN sub_tasks t ON t.id=l.sub_task_id LEFT JOIN sub_task_delivery_versions v ON v.id=l.delivery_version_id LEFT JOIN users c ON c.user_id=v.confirmed_by
         UNION ALL
         SELECT CONCAT('A-',l.id),l.user_id,u.name,l.source_type,COALESCE(bt.id,l.source_id),
-        CASE WHEN l.source_type='DESIGN_REQUIREMENT' THEN 'design_requirement' ELSE LOWER(l.source_type) END,
+        CASE WHEN l.source_type='DESIGN_REQUIREMENT' THEN 'design_requirement' WHEN l.source_type='MANUAL' AND bt.id IS NOT NULL THEN 'sub_task' ELSE LOWER(l.source_type) END,
         COALESCE(bt.name,dr.name,mp.product_name,pp.name) /*! COLLATE utf8mb4_unicode_ci */,COALESCE(bt.project_id,mp.id),l.rule_code,l.rule_description,l.points,l.reason,l.created_by,a.name,l.created_at,CASE WHEN l.source_type='MANUAL' THEN l.created_at ELSE l.submitted_at END,CASE WHEN l.source_type='PO_PROGRESS' THEN progress.confirmed_at WHEN l.source_type='APPEAL' THEN ap.admin_reviewed_at WHEN l.source_type='MANUAL' THEN l.created_at ELSE NULL END,NULL,CASE WHEN l.source_type='MANUAL' THEN l.created_by ELSE COALESCE(progress.confirmed_by,ap.admin_user_id) END,CASE WHEN l.source_type='MANUAL' THEN a.name ELSE c.name END,'historical'
         FROM point_adjustment_ledgers l
             LEFT JOIN task_withdrawals w ON l.source_type='TASK_WITHDRAWAL' AND w.id=l.source_id
             LEFT JOIN point_appeals ap ON l.source_type='APPEAL' AND ap.id=l.source_id
             LEFT JOIN point_ledgers original ON original.id=ap.point_ledger_id
-            LEFT JOIN sub_tasks bt ON bt.id=COALESCE(w.sub_task_id,original.sub_task_id)
+            LEFT JOIN sub_tasks bt ON bt.id=COALESCE(w.sub_task_id,original.sub_task_id,
+                CASE WHEN l.source_type='MANUAL' THEN l.sub_task_id END)
             LEFT JOIN design_requirements dr ON l.source_type='DESIGN_REQUIREMENT' AND dr.id=l.source_id
             LEFT JOIN projects mp ON l.source_type='MATERIAL_MARKET' AND mp.id=l.source_id
             LEFT JOIN po_monthly_progress progress ON l.source_type='PO_PROGRESS' AND progress.id=l.source_id

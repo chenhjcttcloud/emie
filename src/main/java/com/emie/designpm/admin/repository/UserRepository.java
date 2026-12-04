@@ -46,6 +46,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByFeishuOpenId(String feishuOpenId);
 
+    @Query("select u.userId from User u where u.feishuOpenId=:openId")
+    Optional<String> findUserIdByFeishuOpenId(@Param("openId") String openId);
+
     List<User> findByDepartmentId(Long departmentId);
 
     List<User> findByDepartmentIdAndRole(Long departmentId, String role);

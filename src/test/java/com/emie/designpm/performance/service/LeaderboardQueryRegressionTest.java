@@ -103,11 +103,78 @@ class LeaderboardQueryRegressionTest {
     }
 
     @Test
+    void displayBoardExcludesDepartedAndNonDesignerUsersWithoutChangingHistoricalTotals() {
+        em.persist(User.builder()
+                .userId("departed")
+                .name("离职设计师")
+                .role("designer")
+                .status("disabled")
+                .build());
+        em.persist(User.builder()
+                .userId("pending")
+                .name("待启用设计师")
+                .role("designer")
+                .status("pending")
+                .build());
+        em.persist(User.builder().userId("admin").name("管理员").role("admin").build());
+        em.persist(User.builder()
+                .userId("legacy")
+                .name("旧账号设计师")
+                .role("designer")
+                .status("")
+                .build());
+        em.persist(User.builder()
+                .userId("uppercase")
+                .name("在职设计师")
+                .role("designer")
+                .status("ACTIVE")
+                .build());
+        ledger("departed", "2026-07", 1000, true, 5L);
+        adjustment("departed", "2026-07", -5, 4L);
+        adjustment("pending", "2026-07", 900, 5L);
+        ledger("admin", "2026-07", 800, true, 6L);
+        ledger("legacy", "2026-07", 20, true, 7L);
+        adjustment("uppercase", "2026-07", 15, 6L);
+        em.flush();
+        em.clear();
+        var statistics =
+                em.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
+
+        List<Map<String, Object>> board = service.activeDesignerLeaderboard("2026-07");
+
+        assertEquals(
+                List.of("d1", "legacy", "uppercase", "d2"),
+                board.stream().map(row -> row.get("userId")).toList());
+        assertEquals(
+                List.of(95d, 20d, 15d, 7d),
+                board.stream().map(row -> row.get("points")).toList());
+        assertEquals(3, statistics.getPrepareStatementCount(), "展示榜仍只需两次积分聚合和一次批量用户查询");
+        assertEquals("设计师一", board.getFirst().get("name"));
+        assertEquals(
+                List.of("departed", "pending", "admin", "d1", "legacy", "uppercase", "former", "d2"),
+                service.leaderboard("2026-07").stream()
+                        .map(row -> row.get("userId"))
+                        .toList(),
+                "历史核算仍保留离职、非设计师和已删除账号的积分");
+        assertEquals(995d, service.leaderboard("2026-07").getFirst().get("points"));
+        assertEquals(
+                List.of(40d, 20d),
+                service.activeDesignerLeaderboard("2026-08").stream()
+                        .map(row -> row.get("points"))
+                        .toList());
+    }
+
+    @Test
     void emptyMonthRunsOnlyTwoAggregatesWithoutLoadingHistoricalRowsOrUsers() {
         var statistics =
                 em.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
         statistics.clear();
         assertTrue(service.leaderboard("2026-12").isEmpty());
+        assertEquals(2, statistics.getPrepareStatementCount());
+        assertEquals(0, statistics.getEntityLoadCount());
+        statistics.clear();
+        assertTrue(service.activeDesignerLeaderboard("2026-12").isEmpty());
         assertEquals(2, statistics.getPrepareStatementCount());
         assertEquals(0, statistics.getEntityLoadCount());
     }

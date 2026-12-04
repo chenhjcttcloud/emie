@@ -97,6 +97,8 @@ git diff
 
 发布脚本会拒绝非 `master` 分支和脏工作区，并将其推送到 Gitee `master`、GitHub `main`，不会自动提交未经确认的改动。生产发布仍由 `release-production.sh` 完成候选容器预检、数据库备份、原子切换、健康检查和失败回滚；本地测试脚本与发布脚本互不调用。
 
+实际生产切换后，`publish.sh` 自动执行固定只读验收并打印结构化报告，私有发布日志保存到 `.codex-build/release-logs/`。验收失败会让编排退出失败；`limited` 表示未覆盖的检查仍需补充，不得记录为完整验收。需要独立重查时使用 `python3 scripts/verify-production.py --release-log <本次发布日志>`，不再为每次版本临时编写脚本。只同步发布记录等文档后再运行本地标准更新，可在代码/产物/工具链完全相同时复用此前交互回归，但容器重启、健康及真实浏览器入口检查仍会实际执行。
+
 只暂存明确属于本次发布的文件：
 
 ```bash
@@ -174,14 +176,17 @@ free -h
 
 脚本执行顺序：
 
-1. 读取被 Git 忽略的 `.server.production.local.env`，要求 `SERVER_ROLE=production-local`，验证 SSH、sudo、当前容器、本机健康接口和外网 HTTPS；
+1. 读取被 Git 忽略的 `.server.production.local.env`，要求 `SERVER_ROLE=production-local`。先从独立外网节点检查公网 HTTPS，再验证 SSH、sudo、当前容器、本机健康接口和域名入口；
 2. 要求当前分支为 `master`、工作区干净，且本地完整 SHA 与 Gitee `master` 一致；
 3. 校验已有完整测试构建收据；缺失或源码、工具链、JAR 不匹配时执行 Java 21 `clean package`，随后在构建锁内复制独立上传产物并记录 SHA-256；
 4. 优先以服务器当前版本化 JAR 作为 rsync 基础，增量上传新 JAR 并再次校验 SHA-256；
 5. 服务器生成并校验数据库备份；首次迁移到版本化 JAR 时额外备份旧容器内 JAR；
 6. 在旧容器在线期间创建候选容器，并完整复用环境变量、网络、重启策略和持久化挂载；
 7. 候选容器创建及挂载校验成功后，才停止并保留旧容器，启动新容器；
-8. 健康检查、容器 JAR 校验及重启次数均通过后，原子更新 `release-sha.txt`；任一步失败则恢复旧容器并立即以失败状态退出。
+8. 健康检查、容器 JAR 校验及重启次数均通过后，原子更新 `release-sha.txt`。容器切换阶段失败时恢复旧容器并以失败状态退出；
+9. 切换后重新从独立外网节点检查公网 HTTPS，并核对实际版本。外网验收失败时，发布命令返回失败，并明确提示应用已切换。
+
+切换前后的外网检查均要求香港和波兰两个 Check-Host 节点访问 `SERVER_PUBLIC_URL` 的 HTTPS 首页并返回 HTTP 200。探测失败、缺少节点结果或超时均视为未通过。保留两次 `external_https_status` 输出的报告链接，分别记录外网可达性、本机证书与应用版本检查结果。[Check-Host API](https://check-host.net/about/api#http)
 
 业务版本由 `releases/<完整提交>/app.jar` 只读挂载，不再每次执行 `docker commit` 或构建新应用镜像。首次发布仍需导出一次旧容器 JAR；后续发布直接复用版本化 JAR 作为回滚点，减少约 107MB 的服务器内部复制。
 

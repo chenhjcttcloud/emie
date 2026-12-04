@@ -14,6 +14,8 @@ import org.springframework.data.repository.query.Param;
 public interface PointLedgerRepository extends JpaRepository<PointLedger, Long> {
     boolean existsByUserIdAndSubTaskIdAndRuleCode(String userId, Long subTaskId, String ruleCode);
 
+    boolean existsBySubTaskIdAndUserIdAndPointsGreaterThan(Long subTaskId, String userId, Double points);
+
     List<PointLedger> findByUserIdOrderByCreatedAtDescIdDesc(String userId);
 
     Page<PointLedger> findByUserId(String userId, Pageable pageable);

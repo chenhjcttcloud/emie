@@ -120,7 +120,7 @@ scripts/mvnw-java21.sh clean package
 
 缓存版本可由 `./scripts/update-static-versions.sh` 自动维护；默认根据当前工作区相对 `HEAD` 的前端改动更新，也可显式传入模块路径。该脚本只更新版本号，不会重启服务。
 
-跨模块共享的可变状态统一保存在 `window.EMIE` 下：通用状态使用 `EMIE.state`，各业务模块分别使用 `dashboardState`、`projectState`、`adminState` 和 `fileState`。模块通过 `EMIE.registerModule()` 声明公共接口，跨模块调用通过 `EMIE.actions` 解析，不向 `window` 暴露业务函数。页面交互使用 `data-emie-on*` 声明式事件，不再使用 HTML 内联 `on*` 属性。
+跨模块共享的可变状态保存在 `window.EMIE`。通用状态使用 `EMIE.state`，业务模块分别使用 `dashboardState`、`projectState`、`adminState` 和 `fileState`。模块通过 `EMIE.registerModule()` 声明公共接口，跨模块调用通过 `EMIE.actions` 解析。页面用 `data-emie-action` 声明交互，用 `data-emie-keydown-action` 声明键盘动作，并通过 `registerEventAction` 注册命名处理器。动态插入的弹窗由 `core-ui.js` 的监听器统一初始化日期控件和弹窗结构。
 
 语法检查：
 

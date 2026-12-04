@@ -292,6 +292,207 @@ async function runNavigationDataChecks(page) {
   process.stdout.write('  navigation-no-unused-full-project-prefetch ok\n');
 }
 
+async function runMaterialPaginationChecks(page) {
+  const main = page.locator('#mainContent');
+  const grid = main.locator('#materialGrid');
+  const pager = main.locator('#materialPagination');
+  const cards = grid.locator('.material-card');
+  const titles = () => cards.locator('h3').allTextContents();
+  const previous = pager.getByRole('button', { name: /上一页/ });
+  const next = pager.getByRole('button', { name: /下一页/ });
+  try {
+    await page.evaluate(async () => {
+      const e = window.EMIE;
+      const main = document.getElementById('mainContent');
+      const app = document.getElementById('appContainer');
+      const login = document.getElementById('loginPage');
+      const contents = document.createDocumentFragment();
+      while (main.firstChild) contents.appendChild(main.firstChild);
+      const fixture = window.materialPaginationFixture = {
+        contents, appDisplay: app.style.display, loginDisplay: login.style.display,
+        items: e.materialState.items, apiGet: e.actions.apiGet, apiPost: e.actions.apiPost,
+        reads: [], likes: [],
+      };
+      app.style.display = '';
+      login.style.display = 'none';
+      e.actions.apiGet = async url => {
+        fixture.reads.push(url);
+        if (url === '/admin/public-config') return {};
+        if (url !== '/materials') throw new Error('意外的素材分页请求 ' + url);
+        return Array.from({ length: 26 }, (_, index) => ({
+          id: 93001 + index, title: `分页素材 ${index + 1}`, creatorId: 'pagination-other-user',
+          postType: index === 24 || (index % 2 === 1 && index !== 25) ? 'free' : 'idea',
+          freeCategory: 'product_concept',
+          ipName: index === 25 ? '分页专用 IP' : '分页常规 IP',
+          productDescription: index === 25 ? '唯一跨页关键词' : '素材分页回归', likeCount: 2,
+        }));
+      };
+      e.actions.apiPost = async url => {
+        if (url !== '/materials/93013/like') throw new Error('意外的素材分页写请求 ' + url);
+        fixture.likes.push(url);
+        return { liked: true, likeCount: 3 };
+      };
+      await e.actions.renderMaterialMarket(main);
+    });
+
+    assert.equal(await pager.getAttribute('aria-label'), '素材分页');
+    assert.match(await pager.innerText(), /共 26 条 · 第 1 \/ 3 页/);
+    assert.deepEqual(await titles(), Array.from({ length: 12 }, (_, i) => `分页素材 ${i + 1}`));
+    assert.equal(await previous.isDisabled(), true);
+    await next.click();
+    assert.match(await pager.innerText(), /第 2 \/ 3 页/);
+    const likedCard = cards.filter({ has: page.getByRole('heading', { name: '分页素材 13', exact: true }) });
+    await likedCard.getByRole('button', { name: '点赞', exact: true }).click();
+    const liked = likedCard.getByRole('button', { name: '取消点赞', exact: true });
+    await liked.waitFor();
+    assert.equal(await liked.locator('span').first().innerText(), '3');
+    await next.click();
+    assert.deepEqual(await titles(), ['分页素材 25', '分页素材 26']);
+    assert.equal(await next.isDisabled(), true);
+    await previous.click();
+    assert.equal(await liked.locator('span').first().innerText(), '3', '翻页回来后保留最新点赞');
+
+    await main.locator('[data-market-post-type="free"]').click();
+    assert.match(await pager.innerText(), /共 13 条 · 第 1 \/ 2 页/);
+    assert.equal(await cards.count(), 12);
+    assert.equal(await cards.locator('.material-selected-badge.is-free').count(), 12);
+    await next.click();
+    assert.deepEqual(await titles(), ['分页素材 25']);
+    await main.locator('[data-market-post-type="idea"]').click();
+    assert.match(await pager.innerText(), /共 13 条 · 第 1 \/ 2 页/);
+    assert.equal(await previous.isDisabled(), true, '切换素材类型回到第一页');
+    const search = main.locator('#materialSearch');
+    await search.fill('唯一跨页关键词');
+    assert.deepEqual(await titles(), ['分页素材 26'], '搜索覆盖原本在后页的素材');
+    assert.equal(await pager.isVisible(), false, '单页结果隐藏分页');
+    await search.fill('没有这项素材');
+    assert.match(await grid.innerText(), /暂无匹配素材/);
+    assert.equal(await pager.isVisible(), false, '空结果隐藏分页');
+    await main.getByRole('button', { name: '重置', exact: true }).click();
+    assert.match(await pager.innerText(), /共 26 条 · 第 1 \/ 3 页/);
+    assert.equal(await cards.count(), 12);
+    assert.deepEqual(await page.evaluate(() => window.materialPaginationFixture.reads), ['/materials', '/admin/public-config']);
+    assert.deepEqual(await page.evaluate(() => window.materialPaginationFixture.likes), ['/materials/93013/like']);
+  } finally {
+    await page.evaluate(() => {
+      const e = window.EMIE, fixture = window.materialPaginationFixture;
+      if (!fixture) return;
+      e.actions.resetMaterialFilters();
+      e.materialState.items = fixture.items;
+      e.actions.apiGet = fixture.apiGet;
+      e.actions.apiPost = fixture.apiPost;
+      document.getElementById('mainContent').replaceChildren(fixture.contents);
+      document.getElementById('appContainer').style.display = fixture.appDisplay;
+      document.getElementById('loginPage').style.display = fixture.loginDisplay;
+      delete window.materialPaginationFixture;
+    });
+  }
+  process.stdout.write('  material-market-pagination-filter-and-like ok\n');
+}
+
+async function runProjectMutationRefreshChecks(page) {
+  const result = await page.evaluate(async () => {
+    const e = window.EMIE;
+    const saved = {
+      apiGet: e.actions.apiGet, alert: e.actions.showSystemAlert,
+      role: e.state.currentRole, view: e.state.currentView, orders: e.state.cache.orders,
+      detail: e.projectState.currentProjectDetail, rows: e.state.cache.currentFilterData,
+    };
+    const list = document.createElement('div');
+    list.id = 'projectListContainer';
+    list.innerHTML = '<table><tbody><tr><td>#91001</td></tr></tbody></table>';
+    const detail = (id, productName) => ({ id, productName, type: 'regular', status: 'in_progress', tasks: [], logs: [] });
+    const modal = () => document.getElementById('projectDetailModal');
+    const current = () => ({
+      title: modal().querySelector('.modal-title').textContent,
+      body: modal().querySelector('.modal-body').textContent,
+      actions: [...new Set([...modal().querySelectorAll('#detailActions [data-project-id]')]
+        .map(action => action.dataset.projectId))],
+      id: e.projectState.currentProjectDetail.id,
+    });
+    let opening;
+    let badgeReads = 0;
+    const requests = [];
+    const open = async (id, productName) => {
+      modal()?.remove();
+      opening = detail(id, productName);
+      await e.actions.openProjectDetail(id);
+    };
+    const refresh = () => {
+      const start = requests.length;
+      const done = e.actions.refreshAfterMutation('91001');
+      return { done, requests: requests.slice(start) };
+    };
+    const finish = async (request, productName) => {
+      request.requests.forEach(({ resolve }) => resolve(detail(91001, productName)));
+      await request.done;
+      return current();
+    };
+    try {
+      e.state.currentRole = 'admin';
+      e.state.currentView = 'admin';
+      e.state.cache.currentFilterData = [{ id: 91001, status: 'paused', type: 'regular' }];
+      document.body.appendChild(list);
+      e.actions.showSystemAlert = message => { throw new Error(message); };
+      e.actions.apiGet = (url, options) => {
+        if (url === '/projects/badge-stats') {
+          badgeReads += 1;
+          return Promise.resolve({});
+        }
+        if (url === `/projects/${opening?.id}`) {
+          const value = opening;
+          opening = undefined;
+          return Promise.resolve(value);
+        }
+        if (url === '/projects/91001') {
+          return new Promise(resolve => requests.push({ resolve, fresh: options?.fresh }));
+        }
+        throw new Error('意外请求 ' + url);
+      };
+      await open(91001, '项目 A 原内容');
+      const beforeSwitch = refresh();
+      await open(91002, '项目 B 原内容');
+      const switched = await finish(beforeSwitch, '项目 A 迟到内容');
+      const listStatus = e.state.cache.currentFilterData[0].status;
+
+      await open(91001, '项目 A 原窗口');
+      const beforeReopen = refresh();
+      await open(91001, '项目 A 新窗口');
+      const reopened = await finish(beforeReopen, '项目 A 旧窗口响应');
+
+      const older = refresh();
+      const newer = refresh();
+      const latest = await finish(newer, '项目 A 最新内容');
+      const afterOlder = await finish(older, '项目 A 旧刷新响应');
+      return { switched, reopened, latest, afterOlder, listStatus, badgeReads,
+        reads: [beforeSwitch, beforeReopen, older, newer].map(request => request.requests.length),
+        allFresh: requests.every(request => request.fresh === true) };
+    } finally {
+      modal()?.remove();
+      list.remove();
+      e.actions.apiGet = saved.apiGet;
+      e.actions.showSystemAlert = saved.alert;
+      e.state.currentRole = saved.role;
+      e.state.currentView = saved.view;
+      e.state.cache.orders = saved.orders;
+      e.state.cache.currentFilterData = saved.rows;
+      e.projectState.currentProjectDetail = saved.detail;
+    }
+  });
+  assert.match(result.switched.title, /#91002/);
+  assert.match(result.switched.body, /项目 B 原内容/, 'A 的迟到响应不能覆盖 B');
+  assert.deepEqual(result.switched.actions, ['91002']);
+  assert.equal(result.switched.id, 91002);
+  assert.match(result.reopened.body, /项目 A 新窗口/, '关闭重开同一项目后，旧弹窗响应仍应丢弃');
+  assert.match(result.latest.body, /项目 A 最新内容/, '当前弹窗应更新内容');
+  assert.equal(result.afterOlder.body, result.latest.body, '同一弹窗只应用最新刷新结果');
+  assert.deepEqual(result.reads, [1, 1, 1, 1], '每次刷新只请求一次项目详情');
+  assert.equal(result.allFresh, true, '操作后的读取不能复用旧的在途请求');
+  assert.equal(result.listStatus, 'in_progress', '切换弹窗后仍应更新原项目列表行');
+  assert.equal(result.badgeReads, 4, '每次操作继续读取侧栏徽章');
+  process.stdout.write('  project-mutation-refresh-owner-and-order ok\n');
+}
+
 async function runNavigationTransitionChecks(page) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(async () => {
@@ -505,17 +706,12 @@ async function runPointRuleChecks(page) {
   await modal.waitFor({ state: 'detached' });
   await page.evaluate(async rules => {
     const original = window.EMIE.actions.apiGet;
-    const originalEnhanceDateInputs = window.enhanceDateInputs;
-    window.enhanceDateInputs ??= () => {};
     window.EMIE.actions.apiGet = url => url === '/points/rules' ? Promise.resolve(rules) : original(url);
     try { await window.EMIE.actions.taskReject(101, 201); }
-    finally {
-      window.EMIE.actions.apiGet = original;
-      if (originalEnhanceDateInputs === undefined) delete window.enhanceDateInputs;
-      else window.enhanceDateInputs = originalEnhanceDateInputs;
-    }
+    finally { window.EMIE.actions.apiGet = original; }
   }, rules);
   const reject = page.locator('#taskRejectModal');
+  await reject.locator('#rejectDeadline[data-date-picker-ready="1"]').waitFor();
   const rejectRules = reject.locator('[data-reject-point-rules]');
   assert.equal(await reject.locator('[name="rejectWithPoints"]:checked').inputValue(), 'false');
   assert.equal(await rejectRules.isVisible(), false, '默认选否并隐藏积分规则');
@@ -525,6 +721,15 @@ async function runPointRuleChecks(page) {
   assert.equal(await rejectRules.isVisible(), false, '选否后隐藏积分规则');
   await reject.locator('[data-emie-action="click:task-reject-close"]').click();
   process.stdout.write('  point-rule-picker-and-revision-points ok\n');
+}
+
+async function runDesignRequirementRejectChecks(page) {
+  await page.evaluate(() => window.EMIE.actions.openDesignRequirementReject(201));
+  const reject = page.locator('#designRequirementRejectModal');
+  await reject.locator('#designRequirementRejectDeadline[data-date-picker-ready="1"]').waitFor();
+  await reject.getByRole('button', { name: '取消', exact: true }).click();
+  await reject.waitFor({ state: 'detached' });
+  process.stdout.write('  design-requirement-reject-date-picker ok\n');
 }
 
 async function runVisualTaskRuleChecks(page) {
@@ -1075,9 +1280,12 @@ try {
       await page.locator('html[data-app-ready]').waitFor({ timeout: 15_000 });
       await runLazyAdminChecks(page);
       await runNavigationDataChecks(page);
+      await runMaterialPaginationChecks(page);
+      await runProjectMutationRefreshChecks(page);
       await runNavigationTransitionChecks(page);
       await runChecks(page);
       await runPointRuleChecks(page);
+      await runDesignRequirementRejectChecks(page);
       await runVisualTaskRuleChecks(page);
       await runTaskChangeAttachmentChecks(page);
       await runProjectFileReferenceChecks(page);

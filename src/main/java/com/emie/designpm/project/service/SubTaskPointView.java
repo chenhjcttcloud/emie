@@ -1,6 +1,7 @@
 package com.emie.designpm.project.service;
 
 import com.emie.designpm.entity.ActivityLog;
+import com.emie.designpm.entity.PointAdjustmentLedger;
 import com.emie.designpm.entity.PointLedger;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,7 +22,10 @@ final class SubTaskPointView {
 
     private SubTaskPointView() {}
 
-    static Map<String, Object> summary(List<PointLedger> ledgers, List<Map<String, Object>> versions) {
+    static Map<String, Object> summary(
+            List<PointLedger> ledgers,
+            List<Map<String, Object>> versions,
+            List<PointAdjustmentLedger> manualAdjustments) {
         Map<Long, Map<String, Object>> byId = versions.stream()
                 .filter(version -> version.get("id") instanceof Number)
                 .collect(Collectors.toMap(version -> ((Number) version.get("id")).longValue(), version -> version));
@@ -30,8 +34,10 @@ final class SubTaskPointView {
         BigDecimal other = BigDecimal.ZERO;
         BigDecimal untracked = BigDecimal.ZERO;
         boolean hasUntracked = false;
+        boolean hasPositiveAwards = false;
         for (PointLedger ledger : ledgers) {
             BigDecimal amount = amount(ledger.getPoints());
+            hasPositiveAwards |= amount.signum() > 0;
             Map<String, Object> version = byId.get(ledger.getDeliveryVersionId());
             String rule = Objects.toString(ledger.getRuleCode(), "");
             if (version == null) {
@@ -46,11 +52,17 @@ final class SubTaskPointView {
                 other = other.add(amount);
             }
         }
+        BigDecimal manualAdjustment = manualAdjustments.stream()
+                .map(PointAdjustmentLedger::getPoints)
+                .map(SubTaskPointView::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("awardedPoints", rounded(base.add(change).add(other)));
+        result.put("awardedPoints", rounded(base.add(change).add(other).add(manualAdjustment)));
         result.put("basePoints", rounded(base));
         result.put("changePoints", rounded(change));
         result.put("otherPoints", rounded(other));
+        result.put("manualAdjustmentPoints", rounded(manualAdjustment));
+        result.put("hasPositiveAwards", hasPositiveAwards);
         result.put("untrackedPoints", rounded(untracked));
         result.put("hasUntrackedAwards", hasUntracked);
         return result;

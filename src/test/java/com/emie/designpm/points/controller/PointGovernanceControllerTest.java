@@ -24,7 +24,7 @@ class PointGovernanceControllerTest {
         when(users.findByUserId("designer-1")).thenReturn(Optional.of(user));
         when(ledgers.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
         var controller =
-                new PointGovernanceController(null, null, null, new PointManualAdjustmentService(ledgers, users));
+                new PointGovernanceController(null, null, null, new PointManualAdjustmentService(ledgers, users), null);
         var request = new MockHttpServletRequest();
         request.setAttribute("authSession", new AuthSession("admin-1", "admin", "管理员"));
         for (Number points : new Number[] {10, -2.5, 0.29, -0.01}) {

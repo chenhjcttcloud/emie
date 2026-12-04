@@ -340,7 +340,6 @@ function renderSettings(config) {
           </div>
           <div class="business-assistant-vision-option"><label class="business-assistant-config-toggle"><input name="visionSupported" type="checkbox" ${profile.visionSupported === true ? 'checked' : ''} ${editable ? '' : 'disabled'}><span>支持参考图片理解<small>优先采用接口返回的能力信息；未提供时默认关闭，可按服务商说明调整。</small></span></label></div>
         </details>
-        ${!creating ? `<div class="business-assistant-profile-operations"><button type="button" class="btn btn-outline btn-sm" data-assistant-action="config-activate" data-profile-id="${esc(profile.id)}" ${!editable || profile.id === config.activeProfileId ? 'disabled' : ''}>${profile.id === config.activeProfileId ? '当前使用中' : '使用此模型'}</button><button type="button" class="business-assistant-delete-profile" data-assistant-action="config-delete" data-profile-id="${esc(profile.id)}" ${editable ? '' : 'disabled'}>删除配置</button></div>` : ''}
         <div class="business-assistant-config-actions"><button type="submit" class="btn btn-outline" name="save" ${storage && profile.model ? '' : 'disabled'}>保存配置</button><button type="submit" class="btn btn-primary" name="saveAndUse" ${storage && profile.model ? '' : 'disabled'}>保存并使用</button></div>
       </form>`;
   container.innerHTML = `
@@ -350,9 +349,13 @@ function renderSettings(config) {
       <div class="business-assistant-active-icon" aria-hidden="true">✦</div><div class="business-assistant-active-copy"><span>当前使用</span><strong>${esc(text(active?.name, 100) || '服务器默认 Kimi')}</strong><small>${esc(text(active?.model, 150))}</small></div><span class="business-assistant-model-state ${config.enabled === false ? 'is-disabled' : ''}"><i></i>${config.enabled === false ? '已停用' : '使用中'}</span>
     </div>
     <label class="business-assistant-config-toggle business-assistant-enabled-row"><span>启用模型对话<small>关闭后仍可使用系统指引和文字检索</small></span><input id="businessAssistantEnabled" type="checkbox" ${config.enabled !== false ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>
-    <section class="business-assistant-model-library"><div class="business-assistant-profile-picker"><label>模型配置<select id="businessAssistantProfile" aria-label="已保存的模型">${options}${creating ? '<option value="new" selected>＋ 添加新模型</option>' : ''}</select></label><button type="button" class="btn btn-outline btn-sm" data-assistant-action="config-new" ${editable ? '' : 'disabled'}>＋ 添加模型</button></div><p class="business-assistant-config-note">选择配置可查看详情；使用或保存并使用后，才会切换全系统模型。</p></section>
+    <section class="business-assistant-model-library"><div class="business-assistant-profile-picker"><label>模型配置<select id="businessAssistantProfile" aria-label="已保存的模型">${options}${creating ? '<option value="new" selected>＋ 添加新模型</option>' : ''}</select></label><button type="button" class="btn btn-outline btn-sm" data-assistant-action="config-new" ${editable ? '' : 'disabled'}>＋ 添加模型</button></div>
+      ${profile && !creating && !builtin ? `<div class="business-assistant-profile-operations"><button type="button" class="btn btn-outline btn-sm" data-assistant-action="config-activate" data-profile-id="${esc(profile.id)}" ${!editable || profile.id === config.activeProfileId ? 'disabled' : ''}>${profile.id === config.activeProfileId ? '当前使用中' : '使用此模型'}</button><button type="button" class="business-assistant-delete-profile" data-assistant-action="config-delete" data-profile-id="${esc(profile.id)}" ${editable ? '' : 'disabled'}>删除配置</button></div>` : ''}
+      <div id="businessAssistantDeleteConfirm" class="business-assistant-delete-confirm" role="alert" hidden></div>
+      <p class="business-assistant-config-note">选择配置可查看、使用或删除；保存并使用后，也可切换全系统模型。</p>
+    </section>
     <div class="business-assistant-profile-editor">${fields}</div>
-    <div id="businessAssistantDeleteConfirm" class="business-assistant-delete-confirm" role="alert" hidden></div><p id="businessAssistantConfigFeedback" class="business-assistant-service" role="status" hidden></p>
+    <p id="businessAssistantConfigFeedback" class="business-assistant-service" role="status" hidden></p>
     ${config.message ? `<p class="business-assistant-service">${esc(text(config.message, 800))}</p>` : ''}`;
   container.dataset.profileId = state.configSelectedId;
   container.scrollTop = previousProfile === state.configSelectedId ? scrollTop : 0;

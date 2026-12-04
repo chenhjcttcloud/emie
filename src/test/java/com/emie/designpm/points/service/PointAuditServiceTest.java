@@ -34,7 +34,7 @@ class PointAuditServiceTest {
         jdbc.execute(
                 "CREATE TABLE point_ledgers(id BIGINT,user_id VARCHAR(100),sub_task_id BIGINT,rule_code VARCHAR(128),rule_description VARCHAR(255),points DECIMAL(12,2),reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP,confirmed_at TIMESTAMP,delivery_version_id BIGINT)");
         jdbc.execute(
-                "CREATE TABLE point_adjustment_ledgers(id BIGINT,user_id VARCHAR(100),source_type VARCHAR(40),source_id BIGINT,rule_code VARCHAR(80),rule_description VARCHAR(255),points DECIMAL(12,2),reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP)");
+                "CREATE TABLE point_adjustment_ledgers(id BIGINT,user_id VARCHAR(100),source_type VARCHAR(40),source_id BIGINT,sub_task_id BIGINT,rule_code VARCHAR(80),rule_description VARCHAR(255),points DECIMAL(12,2),reason VARCHAR(500),created_by VARCHAR(100),created_at TIMESTAMP,submitted_at TIMESTAMP)");
         jdbc.execute("INSERT INTO users VALUES('d','设计师'),('p','企划')");
         jdbc.execute("INSERT INTO sub_tasks VALUES(1,'设计',10,'d')");
     }
@@ -128,6 +128,7 @@ class PointAuditServiceTest {
         jdbc.execute("INSERT INTO users VALUES('admin-1','管理员')");
         jdbc.execute(
                 "INSERT INTO point_adjustment_ledgers(id,user_id,source_type,source_id,points,created_by,created_at) VALUES(1,'d','MANUAL',1,-0.25,'admin-1','2026-10-12 15:00:00'),(2,'d','MANUAL',2,1.5,'removed-admin','2026-10-12 16:00:00')");
+        jdbc.execute("UPDATE point_adjustment_ledgers SET sub_task_id=1 WHERE id=1");
         var rows = (List<Map<String, Object>>)
                 service.logs(Map.of("source", "MANUAL"), 0, 20).get("items");
         assertEquals(2, rows.size());
@@ -140,6 +141,10 @@ class PointAuditServiceTest {
         }
         assertEquals("管理员", rows.get(1).get("CONFIRMEDBYNAME"));
         assertEquals("removed-admin", rows.get(0).get("CONFIRMEDBY"));
+        assertEquals("sub_task", rows.get(1).get("BUSINESSTYPE"));
+        assertEquals(10L, rows.get(1).get("PROJECTID"));
+        assertEquals("设计", rows.get(1).get("BUSINESSNAME"));
+        assertNull(rows.get(0).get("PROJECTID"));
     }
 
     @Test

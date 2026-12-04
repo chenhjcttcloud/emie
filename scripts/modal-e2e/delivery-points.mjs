@@ -69,6 +69,18 @@ const project = {
   plannerId: task.plannerId, plannerName: task.plannerName, statusLabel: '进行中', statusCls: 'badge-progress',
   createdAt: task.createdAt, updatedAt: correction.submittedAt, deadline: task.plannedDate, tasks: [task], logs: [],
 };
+const duplicateAwardTask = {
+  ...task, id: 93002, name: 'UI模拟 · 打样文件', status: 'completed',
+  pendingChangeBonusRequestId: null, deliverables: initial.deliverables, deliveryVersions: [initial],
+  pointSummary: { ...summary, awardedPoints: 20, basePoints: 20, changePoints: 0,
+    untrackedPoints: 10, hasUntrackedAwards: true, hasPositiveAwards: true },
+};
+const manualAdjustment = {
+  id: 93501, points: -10, createdAt: '2026-10-26T14:30:00',
+  reason: '重复发放扣回', userId: task.designerId,
+};
+const manualAdjustmentURL = `/api/point-governance/sub-tasks/${duplicateAwardTask.id}/manual-adjustments`;
+const associationRequests = [];
 let projectResponse = project;
 const taskListResponses = new Map([
   ['/api/projects/my-subtasks', [task]],
@@ -76,13 +88,25 @@ const taskListResponses = new Map([
   ['/api/projects/task-market', []],
 ]);
 
-// Fulfill every API request locally; this check never reads or writes real business data.
+// Fulfill every API request locally. Only the association request can change the mock project.
 await page.route('**/api/**', async route => {
   const request = route.request(), url = new URL(request.url());
+  const fulfill = payload => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+  if (request.method() === 'GET' && url.pathname === manualAdjustmentURL) {
+    associationRequests.push({ method: request.method(), path: url.pathname });
+    return fulfill([manualAdjustment]);
+  }
+  if (request.method() === 'PUT' && url.pathname === `${manualAdjustmentURL}/${manualAdjustment.id}`) {
+    associationRequests.push({ method: request.method(), path: url.pathname, body: request.postDataJSON() });
+    projectResponse = { ...project, tasks: [{ ...duplicateAwardTask,
+      pointSummary: { ...duplicateAwardTask.pointSummary, awardedPoints: 10, manualAdjustmentPoints: -10 },
+    }] };
+    return fulfill({});
+  }
   if (request.method() !== 'GET') mutations.push(`${request.method()} ${url.pathname}`);
   let payload = taskListResponses.get(url.pathname) || {};
   if (url.pathname === `/api/projects/${project.id}`) payload = projectResponse;
-  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+  return fulfill(payload);
 });
 if (process.env.EMIE_E2E_LOCAL_STATIC === '1') {
   for (const [pattern, directory, contentType] of [['**/js/*.js*', 'js', 'text/javascript'], ['**/css/*.css*', 'css', 'text/css']]) {
@@ -550,9 +574,49 @@ try {
   await closeHistory();
 
   await assertTaskDateFilters();
-  assert.deepEqual(mutations, [], '模拟回归不得发送业务写请求');
+
+  projectResponse = { ...project, tasks: [duplicateAwardTask] };
+  const duplicateCard = projectModal.locator(`.subtask-card[data-task-id="${duplicateAwardTask.id}"]`);
+  const associationButton = duplicateCard.getByRole('button', { name: '关联已有扣分', exact: true });
+  const openProject = () => page.evaluate(pid => window.EMIE.actions.openProjectDetail(pid), project.id);
+  await openProject();
+  await duplicateCard.waitFor();
+  await assertSummary(duplicateCard, 20);
+  assert.equal(await associationButton.count(), 0, '普通成员不显示扣分关联操作');
+  assert.deepEqual(associationRequests, [], '普通成员不读取可关联的扣分流水');
+  await page.evaluate(() => window.EMIE.actions.closeM('projectDetailModal'));
+  await projectModal.waitFor({ state: 'detached' });
+
+  await page.evaluate(() => {
+    const state = window.EMIE.state;
+    state.currentRole = 'admin';
+    state.currentUserId = 'delivery-ui-admin';
+    state.currentView = 'admin';
+    state.authUser = { userId: 'delivery-ui-admin', name: '模拟管理员', role: 'admin' };
+    state.permissions = ['project.view', 'subtask.view'];
+  });
+  await openProject();
+  await associationButton.click();
+  const associationModal = page.locator('#taskManualAdjustmentModal');
+  await associationModal.locator('#taskManualAdjustmentSelect').selectOption(String(manualAdjustment.id));
+  assert.match(await associationModal.innerText(), /重复发放扣回/);
+  await associationModal.getByRole('button', { name: '确认关联', exact: true }).click();
+  await associationModal.waitFor({ state: 'detached' });
+  await duplicateCard.locator('.task-point-summary[data-awarded-points="10"]').waitFor();
+  await assertSummary(duplicateCard, 10);
+  assert.match(await duplicateCard.locator('.task-point-breakdown').innerText(), /首次\s*20\s*分.*手动扣回\s*10\s*分/);
+  await duplicateCard.getByRole('button', { name: /交付与积分记录/ }).click();
+  await history().waitFor();
+  await assertSummary(history(), 10);
+  assert.match(await rounds().first().locator('summary').innerText(), /首次交付.*已入账.*\+10\s*分/s);
+  await closeHistory();
+  assert.deepEqual(associationRequests, [
+    { method: 'GET', path: manualAdjustmentURL },
+    { method: 'PUT', path: `${manualAdjustmentURL}/${manualAdjustment.id}`, body: {} },
+  ], '关联已有扣分只提交指定流水，不另建扣分');
+  assert.deepEqual(mutations, [], '模拟回归不发送其他业务写请求');
   assert.deepEqual(errors, [], `browser errors: ${errors.join('; ')}`);
-  process.stdout.write('delivery-points: drawer hierarchy and responsive layout, actual totals, revision/correction grouping, per-round confirmation, no-points, repeated rejection history, missing-ledger and historical states, latest submission date filters passed; business writes=0\n');
+  process.stdout.write('delivery-points: drawer hierarchy and responsive layout, actual totals, revision/correction grouping, per-round confirmation, no-points, repeated rejection history, missing-ledger and historical states, latest submission date filters, manual adjustment linkage and total refresh passed; external writes=0\n');
 } catch (error) {
   await page.screenshot({ path: path.join(artifactDirectory, 'delivery-points-failure.png'), fullPage: true }).catch(() => {});
   throw error;

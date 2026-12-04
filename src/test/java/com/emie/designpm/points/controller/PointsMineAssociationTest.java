@@ -37,7 +37,7 @@ class PointsMineAssociationTest {
         when(points.balance("d1")).thenReturn(12.5);
         when(associations.associations("d1", List.of(7L), List.of(9L)))
                 .thenReturn(Map.of("L-7", Map.of("projectId", 100L, "projectName", "本人项目")));
-        var mvc = MockMvcBuilders.standaloneSetup(new PointsController(points, null, null, associations))
+        var mvc = MockMvcBuilders.standaloneSetup(new PointsController(points, null, null, associations, null))
                 .build();
 
         mvc.perform(get("/api/points/me")

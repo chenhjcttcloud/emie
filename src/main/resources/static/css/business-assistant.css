@@ -156,9 +156,9 @@
 .business-assistant-dialect .business-assistant-config-note{padding:0 12px 12px}
 .business-assistant-dialect label{margin-top:4px!important;font-size:11px!important}
 .business-assistant-dialect select{min-height:38px;padding:8px;font-size:11px}
-.business-assistant-profile-operations{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #f0edf5}
-.business-assistant-delete-profile{padding:7px 5px;border:0;background:none;color:#bc8d98;font:inherit;font-size:11px;cursor:pointer}
-.business-assistant-delete-profile:hover{color:#a76072}
+.business-assistant-profile-operations{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.business-assistant-delete-profile{min-height:39px;padding:8px 11px;border:1px solid #e8cbd1;border-radius:9px;background:#fff7f8;color:#a64c60;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.business-assistant-delete-profile:hover{border-color:#dca9b5;background:#fff0f3;color:#963e52}
 .business-assistant-delete-profile:disabled{opacity:.5;cursor:not-allowed}
 .business-assistant-delete-confirm{margin-top:15px;padding:12px;border:1px solid #ecd8da;border-radius:10px;background:#fff7f7;color:#a2767e;font-size:11px;line-height:1.7}
 .business-assistant-delete-confirm p{margin:0 0 10px}

@@ -33,9 +33,7 @@ class ClassSizeCeilingTest {
             Map.entry("com/emie/designpm/admin/service/AdminService.java", 1364),
             Map.entry("com/emie/designpm/project/controller/ProjectController.java", 872),
             Map.entry("com/emie/designpm/project/service/ProjectService.java", 888),
-            Map.entry("com/emie/designpm/sync/service/SyncWorker.java", 808),
-            Map.entry("com/emie/designpm/file/controller/FileController.java", 648),
-            Map.entry("com/emie/designpm/designrequirement/controller/DesignRequirementController.java", 614));
+            Map.entry("com/emie/designpm/file/controller/FileController.java", 648));
 
     @Test
     void no_class_exceeds_its_line_ceiling() throws IOException {

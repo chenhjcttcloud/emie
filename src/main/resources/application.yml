@@ -82,6 +82,14 @@ app:
     sync-worker-enabled: ${APP_FEISHU_SYNC_WORKER_ENABLED:true}
     reconcile-delay-ms: ${APP_FEISHU_RECONCILE_DELAY_MS:3600000}
     reconcile-initial-delay-ms: ${APP_FEISHU_RECONCILE_INITIAL_DELAY_MS:300000}
+    material-inbox:
+      enabled: ${APP_FEISHU_MATERIAL_INBOX_ENABLED:false}
+      verification-token: ${APP_FEISHU_MATERIAL_VERIFICATION_TOKEN:}
+      encrypt-key: ${APP_FEISHU_MATERIAL_ENCRYPT_KEY:}
+      worker-enabled: ${APP_FEISHU_MATERIAL_WORKER_ENABLED:true}
+      reply-enabled: ${APP_FEISHU_MATERIAL_REPLY_ENABLED:false}
+      site-url: ${APP_FEISHU_MATERIAL_SITE_URL:}
+      photo-batch-window-seconds: ${APP_FEISHU_MATERIAL_PHOTO_BATCH_WINDOW_SECONDS:8}
   upload:
     dir: ./uploads
   preview:

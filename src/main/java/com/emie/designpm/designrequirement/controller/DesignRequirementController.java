@@ -134,7 +134,7 @@ public class DesignRequirementController {
             return ResponseEntity.badRequest().body(java.util.Map.of("error", "产品名称、设计师、产品企划、积分规则、要求完成时间和产品要求不能为空"));
         }
         var rule = pointRules
-                .findByRuleCode(pointRuleCode.trim().toUpperCase(java.util.Locale.ROOT))
+                .findByRuleCodeForBinding(pointRuleCode.trim().toUpperCase(java.util.Locale.ROOT))
                 .orElse(null);
         if (rule == null
                 || !rule.isEnabled()

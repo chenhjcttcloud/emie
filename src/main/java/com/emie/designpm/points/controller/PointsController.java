@@ -6,15 +6,18 @@ import com.emie.designpm.entity.DesignerMarketEligibility;
 import com.emie.designpm.entity.PointRule;
 import com.emie.designpm.entity.SystemConfig;
 import com.emie.designpm.materialmarket.repository.DesignerMarketEligibilityRepository;
+import com.emie.designpm.points.service.PointAuditService;
 import com.emie.designpm.points.service.PointLedgerAssociationService;
 import com.emie.designpm.points.service.PointsService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.DateTimeException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
@@ -27,35 +30,45 @@ public class PointsController {
     private final SystemConfigRepository systemConfigs;
     private final DesignerMarketEligibilityRepository marketEligibility;
     private final PointLedgerAssociationService associations;
+    private final PointAuditService auditService;
 
     public PointsController(
             PointsService points,
             SystemConfigRepository systemConfigs,
             DesignerMarketEligibilityRepository marketEligibility,
-            PointLedgerAssociationService associations) {
+            PointLedgerAssociationService associations,
+            PointAuditService auditService) {
         this.points = points;
         this.systemConfigs = systemConfigs;
         this.marketEligibility = marketEligibility;
         this.associations = associations;
+        this.auditService = auditService;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.emie.designpm.points.service.PointAuditService auditService;
-
-    @GetMapping({"/logs", "/audit"})
+    @GetMapping("/logs")
     public ResponseEntity<?> pointLogs(
             @RequestParam Map<String, String> filters,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             HttpServletRequest request) {
+        return adminLogQuery(request, () -> auditService.logs(filters, page, size));
+    }
+
+    @GetMapping("/audit")
+    public ResponseEntity<?> pointAudit(
+            @RequestParam Map<String, String> filters,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            HttpServletRequest request) {
+        return adminLogQuery(request, () -> auditService.audit(filters, page, size));
+    }
+
+    private ResponseEntity<?> adminLogQuery(HttpServletRequest request, Supplier<Map<String, Object>> query) {
         if (!"admin".equals(session(request).role()))
             return ResponseEntity.status(403).body(Map.of("error", "仅管理员可查看全系统积分日志"));
         try {
-            return ResponseEntity.ok(
-                    request.getRequestURI().endsWith("/audit")
-                            ? auditService.audit(filters, page, size)
-                            : auditService.logs(filters, page, size));
-        } catch (java.time.DateTimeException e) {
+            return ResponseEntity.ok(query.get());
+        } catch (DateTimeException e) {
             return ResponseEntity.badRequest().body(Map.of("error", "日期格式应为 yyyy-MM-dd"));
         }
     }
