@@ -572,6 +572,7 @@ function renderSubTaskCard(detail, task, idx) {
       ${/* 渠道定制单：销售第二轮确认 */''}
       ${isOwner && (!task.assigneeRole || task.assigneeRole === 'designer') && task.status === 'completed' ? `<button class="btn btn-outline btn-sm" data-emie-action="click:detail-task-change-bonus" data-project-id="${detail.id}" data-task-id="${task.id}">修改</button>` : ''}
       ${myTask && task.status === 'pending' ? `<button class="btn btn-primary btn-sm" data-emie-action="click:detail-task-accept" data-project-id="${detail.id}" data-task-id="${task.id}">✅ 接单</button>` : ''}
+      ${EMIE.actions.canWithdrawAcceptedTask(task) ? `<button class="btn btn-warning btn-sm" data-emie-action="click:designer-withdraw" data-project-id="${detail.id}" data-task-id="${task.id}">↩️ 退单</button>` : ''}
       ${myTask && task.status === 'accepted' ? (isRedelivering ? `<button class="btn btn-primary btn-sm" data-emie-action="click:detail-task-redeliver" data-project-id="${detail.id}" data-task-id="${task.id}">📤 重新交付</button>` : `<button class="btn btn-primary btn-sm" data-emie-action="click:detail-task-deliver" data-project-id="${detail.id}" data-task-id="${task.id}">📤 交付成果</button>`) : ''}
       ${task.status === 'rejected' && task.activeRejectionCycleId && task.activeRejectionRole === EMIE.state.currentRole && (
         (canReviewTask && task.activeRejectionRole === 'planner' && EMIE.actions.hasPermission('subtask.review.first.reject'))

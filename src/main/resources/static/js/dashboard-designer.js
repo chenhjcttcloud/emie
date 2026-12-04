@@ -224,7 +224,8 @@ function renderDesignerTaskCardsFlat(tasks, readOnly = false) {
           <div class="subtask-actions">
             ${!readOnly && t.status === 'pending' && !t._unassigned && String(t.designerId || '') === String(getCurrentUserId()) ? `<button class="btn btn-primary btn-sm" data-emie-action="click:designer-accept" data-project-id="${t.projectId}" data-task-id="${t.id}">✅ 接单</button>` : ''}
             ${!readOnly && t._unassigned ? `<button class="btn btn-success btn-sm" data-emie-action="click:designer-accept-market" data-project-id="${t.projectId}" data-task-id="${t.id}" data-task-snapshot="${escHtml(JSON.stringify(t))}">⚡ 抢单</button>` : ''}
-            ${!readOnly && t.status === 'accepted' && t.designerId === getCurrentUserId() ? (isRedelivering ? `<button class="btn btn-primary btn-sm" data-emie-action="click:designer-redeliver" data-project-id="${t.projectId}" data-task-id="${t.id}">📤 重新交付</button>` : `<button class="btn btn-warning btn-sm" data-emie-action="click:designer-withdraw" data-project-id="${t.projectId}" data-task-id="${t.id}">↩️ 退单</button><button class="btn btn-primary btn-sm" data-emie-action="click:designer-deliver" data-project-id="${t.projectId}" data-task-id="${t.id}">📤 交付成果</button>`) : ''}
+            ${EMIE.actions.canWithdrawAcceptedTask(t, { readOnly }) ? `<button class="btn btn-warning btn-sm" data-emie-action="click:designer-withdraw" data-project-id="${t.projectId}" data-task-id="${t.id}">↩️ 退单</button>` : ''}
+            ${!readOnly && t.status === 'accepted' && t.designerId === getCurrentUserId() ? (isRedelivering ? `<button class="btn btn-primary btn-sm" data-emie-action="click:designer-redeliver" data-project-id="${t.projectId}" data-task-id="${t.id}">📤 重新交付</button>` : `<button class="btn btn-primary btn-sm" data-emie-action="click:designer-deliver" data-project-id="${t.projectId}" data-task-id="${t.id}">📤 交付成果</button>`) : ''}
             ${!readOnly && EMIE.state.currentRole === 'designer' && String(t.designerId || '') === String(getCurrentUserId()) && ['rejected', 'revision_requested'].includes(t.status) ? `<button class="btn btn-warning btn-sm" data-emie-action="click:designer-revision" data-project-id="${t.projectId}" data-task-id="${t.id}">🛠️ 确认修改</button>` : ''}
             ${canCancelRejection ? `<button class="btn btn-outline btn-sm" data-emie-action="click:designer-cancel-reject" data-project-id="${t.projectId}" data-task-id="${t.id}" data-cycle-id="${activeRejection.cycleId}">↩️ 撤销驳回</button>` : ''}
         ${!readOnly && ['delivered', 'submitted_for_review'].includes(t.status) && t.designerId === getCurrentUserId() ? `<button class="btn btn-outline btn-sm" data-emie-action="click:designer-correct" data-project-id="${t.projectId}" data-task-id="${t.id}">📝 更正当前交付</button>` : ''}
@@ -575,6 +576,7 @@ function renderSubTaskDetailBody(task, { projectId = task.projectId, projectStat
     <div class="task-detail-progress">
       <div><h2>交付进度</h2><span class="badge task-detail-state ${status.cls}">${escHtml(statusText)}</span></div>
       ${canCorrect ? `<button type="button" class="btn btn-primary" data-emie-action="click:designer-correct" data-project-id="${escHtml(projectId)}" data-task-id="${escHtml(task.id)}">更正当前交付</button>` : ''}
+      ${EMIE.actions.canWithdrawAcceptedTask(task, { readOnly }) ? `<button type="button" class="btn btn-warning" data-emie-action="click:designer-withdraw" data-project-id="${escHtml(projectId)}" data-task-id="${escHtml(task.id)}">↩️ 退单</button>` : ''}
     </div>
     ${statusHint ? `<p class="task-detail-hint">${escHtml(statusHint)}</p>` : ''}
     <div class="task-detail-output">
@@ -681,7 +683,7 @@ if (registerEventAction) {
     if (main) renderTaskMarket(main, EMIE.state.currentRole, getCurrentUserId());
   });
   registerEventAction('designer-accept', (_event, el) => taskAccept(Number(el.dataset.projectId), Number(el.dataset.taskId)));
-  registerEventAction('designer-withdraw', (_event, el) => withdrawAcceptedTask(Number(el.dataset.projectId), Number(el.dataset.taskId)));
+  registerEventAction('designer-withdraw', (_event, el) => EMIE.actions.withdrawAcceptedTask(Number(el.dataset.projectId), Number(el.dataset.taskId)));
   registerEventAction('designer-deliver', (_event, el) => taskDeliver(Number(el.dataset.projectId), Number(el.dataset.taskId)));
   registerEventAction('designer-redeliver', (_event, el) => taskRedeliver(Number(el.dataset.projectId), Number(el.dataset.taskId)));
   registerEventAction('designer-revision', (_event, el) => taskConfirmRevision(Number(el.dataset.projectId), Number(el.dataset.taskId)));

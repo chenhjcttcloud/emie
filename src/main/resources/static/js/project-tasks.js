@@ -653,9 +653,24 @@ async function withdrawMarketTask(pid, tid) {
   }
 }
 
+function canWithdrawAcceptedTask(task, { readOnly = false } = {}) {
+  const userId = getCurrentUserId();
+  return !readOnly && !!userId && !!task.designerId
+    && String(task.designerId) === String(userId)
+    && EMIE.actions.hasPermission('subtask.accept')
+    && task.status === 'accepted'
+    && !task.pendingChangeBonusRequestId
+    && !(task.rejectionRecords || []).some(record => !record.cancelled);
+}
+
 async function withdrawAcceptedTask(pid, tid) {
   if (!await EMIE.actions.showSystemConfirm('确认退单？接单后1小时内退单免扣分，超过1小时将按累计退单次数比例扣分。')) return;
-  try { await apiPost(`/projects/${pid}/tasks/${tid}/withdraw`, {}); await refreshAfterMutation(pid); }
+  try {
+    await apiPost(`/projects/${pid}/tasks/${tid}/withdraw`, {});
+    closeM('publishedSubTaskDetailModal');
+    closeM('projectSubTaskDetailModal');
+    await refreshAfterMutation(pid);
+  }
   catch (e) { window.EMIE.actions.showSystemAlert('退单失败：' + e.message); }
 }
 
@@ -1305,6 +1320,7 @@ EMIE.registerActions({
   submitEditTask,
   deleteTask,
   withdrawMarketTask,
+  canWithdrawAcceptedTask,
   withdrawAcceptedTask,
   cancelAcceptedTask,
   taskAccept,
@@ -1338,6 +1354,7 @@ EMIE.registerModule('projectTasks', {
   submitEditTask,
   deleteTask,
   withdrawMarketTask,
+  canWithdrawAcceptedTask,
   withdrawAcceptedTask,
   cancelAcceptedTask,
   handleSubTaskRefImages,

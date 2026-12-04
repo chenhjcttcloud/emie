@@ -257,7 +257,7 @@ async function loadDashboardExecutionTasks(uid, role) {
                       <td>${EMIE.actions.fmtDT(t.createdAt) || '-'}</td><td>${formatDate(t.plannedDate)}</td>
                       <td><span class="badge ${statusInfo.cls}">${statusInfo.icon} ${statusInfo.label}</span></td>
                       <td style="max-width:260px;white-space:normal;">${t.status === 'rejected' ? escHtml(t.reviewComments || '待查看详情') : '—'}</td>
-                      <td><button class="btn btn-outline btn-sm" data-emie-action="click:home-subtask-detail" data-task-id="${t.id}">查看</button></td>
+                      <td>${EMIE.actions.canWithdrawAcceptedTask(t) ? `<button class="btn btn-warning btn-sm" data-emie-action="click:designer-withdraw" data-project-id="${t.projectId}" data-task-id="${t.id}">↩️ 退单</button> ` : ''}<button class="btn btn-outline btn-sm" data-emie-action="click:home-subtask-detail" data-task-id="${t.id}">查看</button></td>
                     </tr>`;
                 }).join('')}
                 </tbody>
