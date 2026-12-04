@@ -287,17 +287,16 @@ async function renderAdminPoints(container) {
   if (!container) return;
   container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--gray-400);">加载积分规则…</div>';
   try {
-    const [rules, appeals, poProgress, systemConfigs] = await Promise.all([
+    const [rules, appeals, poProgress] = await Promise.all([
       apiGet('/points/rules'),
       apiGet('/point-governance/appeals'),
-      apiGet('/point-governance/po/progress'), apiGet('/admin/configs'),
+      apiGet('/point-governance/po/progress'),
     ]);
     const ruleList = (Array.isArray(rules) ? rules : []).slice().sort((left, right) =>
       Number(left.enabled === false) - Number(right.enabled === false) || compareRuleCodes(left, right));
     // 复核区只展示待处理异议，已通过/已驳回记录保留在数据库审计链中，不再占用待办列表。
     const appealList = Array.isArray(appeals) ? appeals.filter(item => ['SUBMITTED', 'PLANNER_PROCESSED'].includes(item.status)) : [];
     const poProgressList = Array.isArray(poProgress) ? poProgress : [];
-    const governanceConfig = Object.fromEntries((systemConfigs?.business || []).filter(x => String(x.configKey || '').startsWith('points.withdrawal.')).map(x => [x.configKey, x.configValue || '']));
     container.innerHTML = `<div class="admin-points-config" style="max-width:1100px;margin:0 auto;">
       <div class="admin-points-page-head" style="margin-bottom:18px;"><div><h2 style="font-size:18px;margin:0 0 4px;">🏅 积分与绩效配置</h2><p style="color:var(--gray-500);font-size:13px;margin:0;">规则修改只影响后续入账，历史积分台账不会重算。</p></div></div>
       <div class="card admin-point-rules-card" style="padding:16px;margin-bottom:18px;"><div class="card-header"><div><h3>积分规则</h3><p class="admin-section-hint">共 ${ruleList.length} 条，列表显示 5 条，可滚动查看</p></div><button class="btn btn-primary btn-sm" data-emie-action="click:scoring-create-rule">＋ 新增规则</button></div>
@@ -405,11 +404,6 @@ function filterAdminPointRules() {
 function resetAdminPointRuleFilters() {
   ['adminPointRuleSearch', 'adminPointRuleCategory', 'adminPointRuleStatus'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
   filterAdminPointRules();
-}
-
-async function saveWithdrawalGovernanceConfig() {
-  const configs = { 'points.withdrawal.free_minutes': String(Math.max(0, Number(document.getElementById('withdraw_free_minutes').value || 60))), 'points.withdrawal.suspend_count': String(Math.max(1, Number(document.getElementById('withdraw_suspend_count').value || 3))), 'points.withdrawal.penalty_rate': String(Math.min(100, Math.max(0, Number(document.getElementById('withdraw_penalty_rate').value || 10)))), 'points.withdrawal.suspend_days': String(Math.max(1, Number(document.getElementById('withdraw_suspend_days').value || 7))) };
-  try { await apiPut('/admin/configs', {configs}); window.EMIE.actions.showSystemAlert('退单处罚规则已保存'); } catch (e) { window.EMIE.actions.showSystemAlert('保存失败：' + e.message); }
 }
 
 function renderDesignerTargetRows(rows) {
@@ -741,7 +735,7 @@ async function configureMarketEligibility() {
   const userId = await window.EMIE.actions.showSystemSelect('选择需要管理接单资格的成员', options, '配置成员接单资格'); if (!userId) return;
   let current; try { current = await apiGet('/points/market-eligibility/' + encodeURIComponent(userId.trim())); } catch (e) { return window.EMIE.actions.showSystemAlert('读取失败：' + e.message); }
   const until = await input('暂停到期时间（YYYY-MM-DDTHH:mm，留空立即恢复）', current.suspendedUntil ? String(current.suspendedUntil).slice(0,16) : '', '设置暂停时间'); if (until === null) return;
-  const reason = until ? await input('请输入暂停原因', current.reason || '无故退单/长期占单/多次延期', '填写暂停原因') : '恢复开放接单资格'; if (reason === null) return;
+  const reason = until ? await input('请输入暂停原因', current.reason || '接单资格调整', '填写暂停原因') : '恢复开放接单资格'; if (reason === null) return;
   const violationRaw = until ? await input('累计违规次数', String(Number(current.violationCount || 0) + 1), '更新违规次数') : String(Number(current.violationCount || 0)); if (violationRaw === null) return;
   const violationCount = Number(violationRaw || 0);
   try { await apiPut('/points/market-eligibility/' + encodeURIComponent(userId.trim()), { suspendedUntil: until || null, reason, violationCount }); window.EMIE.actions.showSystemAlert(until ? '已暂停该成员开放接单资格' : '已恢复该成员开放接单资格'); }
@@ -788,7 +782,6 @@ EMIE.registerActions({
   reviewPoProgress,
   configurePointSkills,
   configureMarketEligibility,
-  saveWithdrawalGovernanceConfig,
   preparePointArchive,
   savePointArchiveDraft,
   archivePointMonth,
@@ -834,7 +827,6 @@ EMIE.registerModule('adminScoring', {
   reviewPoProgress,
   configurePointSkills,
   configureMarketEligibility,
-  saveWithdrawalGovernanceConfig,
   preparePointArchive,
   savePointArchiveDraft,
   archivePointMonth,

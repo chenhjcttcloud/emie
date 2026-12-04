@@ -151,6 +151,9 @@ try {
   await page.evaluate(() => { window.withdrawalFixture.confirm = false; });
   await detail.locator(withdrawSelector).click();
   await page.waitForFunction(() => window.withdrawalFixture.confirms.length === 1);
+  const confirmationText = await page.evaluate(() => window.withdrawalFixture.confirms[0]);
+  assert.match(confirmationText, /确认退单.*任务返回接单市场/);
+  assert.doesNotMatch(confirmationText, /扣分|免罚|小时|处罚/);
   assert.equal(await detail.isVisible(), true);
   assert.deepEqual(await page.evaluate(() => [window.withdrawalFixture.posts, window.withdrawalFixture.refreshes]), [[], []]);
   await detail.locator('[data-emie-action="click:designer-detail-close"]').first().click();

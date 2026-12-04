@@ -155,9 +155,8 @@ function renderAdminAppealPanel(appealList) {
   return '';
 }
 
-function renderAdminGovernance(configs) {
-  const values = Object.fromEntries((configs?.business || []).filter(item => String(item.configKey || '').startsWith('points.withdrawal.')).map(item => [item.configKey, item.configValue || '']));
-  return `<div class="card governance-card points-admin-governance-card"><div class="governance-card-heading"><div><h3>⚙️ 接单治理</h3><p>规则触发后自动生成积分调账记录，并同步更新成员接单资格。</p></div></div><div class="governance-section governance-eligibility"><div class="governance-section-heading"><div><h4>成员接单资格</h4><p>管理员可手动暂停或恢复成员的接单资格。</p></div><button class="btn btn-outline btn-sm" data-emie-action="click:points-eligibility">暂停/恢复接单资格</button></div></div><div class="governance-section governance-penalty"><div class="governance-section-heading"><div><h4>退单处罚规则</h4><p>设计师退单超过免罚时长后，系统按累计次数计算扣分并自动写入积分记录。</p></div><button class="btn btn-primary btn-sm" data-emie-action="click:points-save-governance">保存规则</button></div><div class="governance-settings-grid"><label class="governance-setting"><span>免罚时长<small>分钟</small></span><input class="form-input" type="number" min="0" id="withdraw_free_minutes" value="${Number(values['points.withdrawal.free_minutes'] || 60)}"></label><label class="governance-setting"><span>暂停阈值<small>次</small></span><input class="form-input" type="number" min="1" id="withdraw_suspend_count" value="${Number(values['points.withdrawal.suspend_count'] || 3)}"></label><label class="governance-setting"><span>每次扣分比例<small>%</small></span><input class="form-input" type="number" min="0" max="100" id="withdraw_penalty_rate" value="${Number(values['points.withdrawal.penalty_rate'] || 10)}"></label><label class="governance-setting"><span>暂停天数<small>天</small></span><input class="form-input" type="number" min="1" id="withdraw_suspend_days" value="${Number(values['points.withdrawal.suspend_days'] || 7)}"></label></div></div></div></div>`;
+function renderAdminGovernance() {
+  return `<div class="card governance-card points-admin-governance-card"><div class="governance-card-heading"><div><h3>⚙️ 接单治理</h3><p>由管理员手动管理成员的接单资格。</p></div></div><div class="governance-section governance-eligibility"><div class="governance-section-heading"><div><h4>成员接单资格</h4><p>管理员可手动暂停或恢复成员的接单资格。</p></div><button class="btn btn-outline btn-sm" data-emie-action="click:points-eligibility">暂停/恢复接单资格</button></div></div></div>`;
 }
 
 function renderAdminPrograms(poProgress) {
@@ -247,10 +246,9 @@ async function renderPointsView(main) {
   const keyword = document.getElementById('pointsRuleSearch')?.value;
   if (category !== undefined || keyword !== undefined) pointsRulesFilter = { category: category || '', keyword: String(keyword || '').trim().toLowerCase() };
   try {
-    const [mine, rules, appeals, poData, archives, adminConfigs, adminProgress] = await Promise.all([
+    const [mine, rules, appeals, poData, archives, adminProgress] = await Promise.all([
       isDesignerOverview ? Promise.resolve({}) : apiGet(`/points/me?page=${pointsLedgerPage}&size=${pointsLedgerSize}`), apiGet('/points/rules'), apiGet('/point-governance/appeals'),
       apiGet('/point-governance/po/me'), apiGet('/point-governance/archives'),
-      isAdminView ? apiGet('/admin/configs') : Promise.resolve({}),
       isAdminView ? apiGet('/point-governance/po/progress') : Promise.resolve([]),
     ]);
     if (!isCurrent()) return;
@@ -284,7 +282,7 @@ async function renderPointsView(main) {
       <div class="points-page">
       <section class="points-hero"><div class="points-hero-copy"><span class="points-eyebrow">${plannerMode ? 'PLANNER POINTS' : isAdminView ? 'ADMIN POINTS' : 'MY PERFORMANCE'}</span><h2>${isDesignerOverview ? '设计师积分总览' : '积分与绩效中心'}</h2><p>${isDesignerOverview ? '按月份查看所有在职设计师的积分情况' : '每一次交付都有记录，每一份成长都清晰可见'}</p>${isAdminView ? '<button class="btn btn-light points-admin-adjust-btn" data-emie-action="click:points-manual-adjust">＋ 调整积分</button>' : isDesignerOverview ? '' : `<div class="points-hero-stats"><div><strong>${formatPoints(mine.balance)}</strong><span>累计积分</span></div><i></i><div><strong>${mine.ledgerTotal + visibleAdjustments.length}</strong><span>已入账记录</span></div></div>`}</div></section>
       ${isAdminView ? renderAdminAppealPanel(appealList) : ''}
-      ${isAdminView ? renderAdminGovernance(adminConfigs) : ''}
+      ${isAdminView ? renderAdminGovernance() : ''}
       ${isAdminView ? renderAdminPrograms(adminProgress) : ''}
       <div class="points-dashboard-grid">${isDesignerView ? '<section class="points-panel"><div class="points-section-head"><div><span class="points-section-icon purple">↗</span><div><h3>月度绩效</h3><p>目标、积分与绩效结果一目了然</p></div></div><label class="points-month-picker"><span>查询月份</span><input id="pointsMonthFilter" class="points-month-input points-month-inline" type="month" value="' + month + '" data-emie-action="change:points-month"></label></div><div id="pointsPerformancePreview" class="points-panel-body"></div></section>' : ''}<section class="points-panel ${isDesignerOverview ? 'points-admin-leaderboard-panel' : ''}"><div class="points-section-head"><div><span class="points-section-icon amber">★</span><div><h3>${isDesignerOverview ? '设计师积分排名' : '积分排行榜'}</h3><p>${isDesignerOverview ? '所选月份的全部在职设计师，包含零积分人员' : '所选月份的团队积分排名'}</p></div></div>${isDesignerOverview ? '<label class="points-month-picker"><span>查询月份</span><input id="pointsMonthFilter" class="points-month-input points-month-inline" type="month" value="' + month + '" data-emie-action="change:points-month"></label>' : ''}</div><div id="pointsLeaderboardBody" class="points-rank-list"></div></section></div>
       ${ledgerSection}
@@ -383,7 +381,6 @@ if (registerEventAction) {
     if (id) return EMIE.actions.openDesignRequirementDetail(id);
   });
   registerEventAction('points-eligibility', () => { if (EMIE.state.currentRole === 'admin') return EMIE.actions.configureMarketEligibility(); });
-  registerEventAction('points-save-governance', () => { if (EMIE.state.currentRole === 'admin') return EMIE.actions.saveWithdrawalGovernanceConfig(); });
   registerEventAction('points-ledger-page', (_event, el) => changePointsLedgerPage(Number(el.dataset.page)));
   registerEventAction('points-manual-adjust', () => openPointsManualAdjustment());
   registerEventAction('points-create-po', () => { if (EMIE.state.currentRole === 'admin') return EMIE.actions.createPoPointProject(); });

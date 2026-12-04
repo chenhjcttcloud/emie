@@ -1,7 +1,9 @@
 package com.emie.designpm.project.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
@@ -38,6 +40,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -188,20 +192,33 @@ class ProjectServiceTaskMarketTest {
         ArgumentCaptor<TaskWithdrawal> captor = ArgumentCaptor.forClass(TaskWithdrawal.class);
         verify(withdrawals).save(captor.capture());
         assertEquals(0, captor.getValue().getPenaltyPoints());
-        assertEquals("接单1小时内退单（免罚）", captor.getValue().getReason());
-        verify(adjustments, never()).save(any());
-        verify(eligibilityRepo, never()).findByUserIdForUpdate(any());
-        verify(eligibilityRepo, never()).save(any());
+        assertEquals(0d, captor.getValue().getPenaltyRatio());
+        assertEquals("负责人退单", captor.getValue().getReason());
+        verifyNoInteractions(adjustments, eligibilityRepo);
         assertEquals("pending", task.getStatus());
+        assertEquals("market_open", task.getAllocationStatus());
+        assertNull(task.getDesignerId());
+        assertNull(task.getDesignerName());
+        assertNull(task.getClaimedAt());
     }
 
-    @Test
-    void designerWithdrawalBeyondFreeWindowDeductsPenaltyAndIncrementsViolation() {
+    @ParameterizedTest
+    @CsvSource({"5,0,1", "180,0,1", "180,2,1", "180,2,3"})
+    void designerWithdrawalDoesNotAdjustPointsOrEligibility(int elapsedMinutes, int previousViolations, int attempts) {
         ProjectRepository projects = mock(ProjectRepository.class);
         SubTaskRepository tasks = mock(SubTaskRepository.class);
         TaskWithdrawalRepository withdrawals = mock(TaskWithdrawalRepository.class);
         DesignerMarketEligibilityRepository eligibilityRepo = mock(DesignerMarketEligibilityRepository.class);
         PointAdjustmentLedgerRepository adjustments = mock(PointAdjustmentLedgerRepository.class);
+        SystemConfigRepository configs = mock(SystemConfigRepository.class);
+        DesignerMarketEligibility eligibility = new DesignerMarketEligibility();
+        eligibility.setUserId("designer-1");
+        eligibility.setViolationCount(previousViolations);
+        LocalDateTime suspendedUntil = LocalDateTime.now().plusDays(2);
+        eligibility.setSuspendedUntil(suspendedUntil);
+        eligibility.setReason("管理员手动暂停");
+        eligibility.setUpdatedBy("admin-1");
+        when(eligibilityRepo.findByUserIdForUpdate("designer-1")).thenReturn(Optional.of(eligibility));
         Project project = new Project();
         project.setId(1L);
         project.setStatus("in_progress");
@@ -213,7 +230,6 @@ class ProjectServiceTaskMarketTest {
         task.setAssigneeRole("designer");
         task.setBasePointSnapshot(20d);
         task.setDifficultyMultiplierSnapshot(1.5);
-        task.setClaimedAt(LocalDateTime.now().minusHours(3));
         task.setProject(project);
         project.getTasks().add(task);
         when(projects.findByIdForUpdate(1L)).thenReturn(Optional.of(project));
@@ -228,7 +244,7 @@ class ProjectServiceTaskMarketTest {
                 mock(UserService.class),
                 mock(ProductCategoryRepository.class),
                 mock(IpOptionRepository.class),
-                mock(SystemConfigRepository.class),
+                configs,
                 mock(SyncQueueService.class),
                 mock(FileArchiveService.class),
                 mock(ProjectAccessService.class),
@@ -237,13 +253,69 @@ class ProjectServiceTaskMarketTest {
         service.setMarketEligibilityRepository(eligibilityRepo);
         service.setPointAdjustmentLedgerRepository(adjustments);
 
-        service.withdrawAcceptedTask(1L, 2L, Map.of("currentUserId", "designer-1", "currentUser", "张设计"));
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            task.setStatus("accepted");
+            task.setAllocationStatus("claimed");
+            task.setDesignerId("designer-1");
+            task.setDesignerName("张设计");
+            task.setClaimedAt(LocalDateTime.now().minusMinutes(elapsedMinutes));
 
-        verify(withdrawals).save(argThat(w -> w.getPenaltyPoints() == 2 && "接单超1小时退单，按累计次数比例扣分".equals(w.getReason())));
-        verify(adjustments).save(argThat(a -> a.getPoints() == -2));
-        ArgumentCaptor<DesignerMarketEligibility> captor = ArgumentCaptor.forClass(DesignerMarketEligibility.class);
-        verify(eligibilityRepo).save(captor.capture());
-        assertEquals(1, captor.getValue().getViolationCount());
+            assertEquals(
+                    project,
+                    service.withdrawAcceptedTask(1L, 2L, Map.of("currentUserId", "designer-1", "currentUser", "张设计")));
+
+            assertEquals("pending", task.getStatus());
+            assertEquals("market_open", task.getAllocationStatus());
+            assertNull(task.getDesignerId());
+            assertNull(task.getDesignerName());
+            assertNull(task.getClaimedAt());
+        }
+
+        ArgumentCaptor<TaskWithdrawal> captor = ArgumentCaptor.forClass(TaskWithdrawal.class);
+        verify(withdrawals, times(attempts)).save(captor.capture());
+        for (TaskWithdrawal event : captor.getAllValues()) {
+            assertEquals(2L, event.getSubTaskId());
+            assertEquals("designer-1", event.getUserId());
+            assertTrue(event.getElapsedMinutes() >= elapsedMinutes);
+            assertEquals(0d, event.getPenaltyRatio());
+            assertEquals(0, event.getPenaltyPoints());
+            assertEquals("负责人退单", event.getReason());
+        }
+        verifyNoInteractions(adjustments, eligibilityRepo, configs);
+        assertEquals(previousViolations, eligibility.getViolationCount());
+        assertEquals(suspendedUntil, eligibility.getSuspendedUntil());
+        assertEquals("管理员手动暂停", eligibility.getReason());
+        assertEquals("admin-1", eligibility.getUpdatedBy());
+        assertEquals(attempts, project.getLogs().size());
+        project.getLogs().forEach(entry -> assertEquals("负责人退单：包装设计", entry.getAction()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "accepted,other-designer,仅当前负责人可退单",
+        "accepted,'',仅当前负责人可退单",
+        "pending,designer-1,只有已接单且未交付的任务可以退单",
+        "delivered,designer-1,只有已接单且未交付的任务可以退单"
+    })
+    void withdrawalStillRequiresCurrentAssigneeAndAcceptedStatus(String status, String userId, String error) {
+        Fixture fixture = fixture("claimed");
+        fixture.task.setStatus(status);
+        fixture.task.setDesignerId("designer-1");
+        TaskWithdrawalRepository withdrawals = mock(TaskWithdrawalRepository.class);
+        DesignerMarketEligibilityRepository eligibilityRepo = mock(DesignerMarketEligibilityRepository.class);
+        PointAdjustmentLedgerRepository adjustments = mock(PointAdjustmentLedgerRepository.class);
+        fixture.service.setTaskWithdrawalRepository(withdrawals);
+        fixture.service.setMarketEligibilityRepository(eligibilityRepo);
+        fixture.service.setPointAdjustmentLedgerRepository(adjustments);
+
+        RuntimeException denied = assertThrows(
+                RuntimeException.class,
+                () -> fixture.service.withdrawAcceptedTask(1L, 2L, Map.of("currentUserId", userId)));
+
+        assertEquals(error, denied.getMessage());
+        assertEquals(status, fixture.task.getStatus());
+        assertEquals("designer-1", fixture.task.getDesignerId());
+        verifyNoInteractions(withdrawals, adjustments, eligibilityRepo, fixture.configs);
     }
 
     private Fixture fixture(String allocationStatus) {

@@ -45,7 +45,7 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
   await page.evaluate(() => {
     const e = EMIE;
-    const f = window.plannerPointsFixture = { reads:[], writes:[], loads:[], toasts:[], mode:'normal', pending:[], deferMonth:null, deferRules:false, deferUsers:false, deferLoad:false };
+    const f = window.plannerPointsFixture = { reads:[], writes:[], loads:[], toasts:[], eligibilityWrites:[], eligibilityPrompts:[], marketEligibility:{suspendedUntil:null,reason:'',violationCount:2}, mode:'normal', pending:[], deferMonth:null, deferRules:false, deferUsers:false, deferLoad:false };
     window.actualAdjustmentOpen = e.actions.openManualAdjustmentModal;
     window.designerRows = month => [
       { userId:'d1', name:'设计师甲', points:month === '2026-10' ? 25 : 8 },
@@ -72,6 +72,7 @@ try {
       }
       if (route === '/point-governance/po/me') return {projects:[],progress:[]};
       if (route === '/admin/configs') return {business:[]};
+      if (route === '/points/market-eligibility/d1') return f.marketEligibility;
       if (route === '/admin/users') {
         if (f.deferUsers) return new Promise(resolve => { f.resolveUsers = () => resolve(users); });
         return users;
@@ -79,6 +80,10 @@ try {
       return [];
     };
     e.actions.apiPost = async (url,body) => { f.writes.push({url,body,role:e.state.currentRole}); return {}; };
+    e.actions.apiPut = async (url,body) => {
+      if (url !== '/points/market-eligibility/d1') throw new Error('非预期的资格管理模拟请求');
+      f.eligibilityWrites.push({url,body,role:e.state.currentRole}); f.marketEligibility={...body}; return {};
+    };
     e.actions.showAdminToast = message => f.toasts.push(message);
     e.loadViewModules = async view => {
       f.loads.push({view,role:e.state.currentRole});
@@ -186,6 +191,33 @@ try {
 
   await render('admin'); await month('2026-10'); await settled();
   assert.equal(await host.locator('[data-emie-action="click:points-manual-adjust"]').count(),1);
+  assert.equal(await host.locator('[data-emie-action="click:points-eligibility"]').count(),1,'管理员保留独立手动资格管理');
+  assert.equal(await host.locator('.governance-penalty, .governance-settings-grid, [id^="withdraw_"], [data-emie-action="click:points-save-governance"]').count(),0);
+  assert.doesNotMatch(await host.locator('.points-admin-governance-card').innerText(),/退单处罚|免罚|扣分|自动/);
+  assert.equal(await page.evaluate(()=>typeof EMIE.actions.saveWithdrawalGovernanceConfig),'undefined');
+  assert.equal(await page.evaluate(()=>typeof EMIE.modules.adminScoring.saveWithdrawalGovernanceConfig),'undefined');
+  const obsoleteWritesBefore=await page.evaluate(()=>plannerPointsFixture.writes.length+plannerPointsFixture.eligibilityWrites.length);
+  await page.evaluate(()=>{const button=document.createElement('button');button.dataset.emieAction='click:points-save-governance';document.body.append(button);button.click();button.remove();});
+  assert.equal(await page.evaluate(()=>plannerPointsFixture.writes.length+plannerPointsFixture.eligibilityWrites.length),obsoleteWritesBefore,'退役的处罚保存动作不再执行');
+  await page.evaluate(()=>{
+    const e=EMIE,f=plannerPointsFixture;
+    window.originalEligibilityPrompts={input:e.actions.showSystemInput,select:e.actions.showSystemSelect,alert:e.actions.showSystemAlert};
+    f.eligibilityInputs=['2027-01-01T09:00','管理员手动暂停','2'];
+    e.actions.showSystemSelect=async()=> 'd1';
+    e.actions.showSystemInput=async(message,value)=>{f.eligibilityPrompts.push({message,value});return f.eligibilityInputs.shift();};
+    e.actions.showSystemAlert=message=>f.toasts.push(message);
+  });
+  await host.locator('[data-emie-action="click:points-eligibility"]').click();
+  await page.waitForFunction(()=>plannerPointsFixture.eligibilityWrites.length===1);
+  assert.equal(await page.evaluate(()=>plannerPointsFixture.eligibilityPrompts.find(item=>item.message==='请输入暂停原因').value),'接单资格调整');
+  await page.evaluate(()=>{plannerPointsFixture.eligibilityInputs=[''];});
+  await host.locator('[data-emie-action="click:points-eligibility"]').click();
+  await page.waitForFunction(()=>plannerPointsFixture.eligibilityWrites.length===2);
+  assert.deepEqual(await page.evaluate(()=>plannerPointsFixture.eligibilityWrites),[
+    {url:'/points/market-eligibility/d1',body:{suspendedUntil:'2027-01-01T09:00',reason:'管理员手动暂停',violationCount:2},role:'admin'},
+    {url:'/points/market-eligibility/d1',body:{suspendedUntil:null,reason:'恢复开放接单资格',violationCount:2},role:'admin'},
+  ]);
+  await page.evaluate(()=>{const e=EMIE,s=window.originalEligibilityPrompts;e.actions.showSystemInput=s.input;e.actions.showSystemSelect=s.select;e.actions.showSystemAlert=s.alert;});
   assert.deepEqual((await ranks.locator('.points-rank-score').allTextContents()).map(value=>value.trim()),['25分','12.5分','0分'],'管理员与企划使用同一设计师数据');
   await page.evaluate(()=>{delete EMIE.actions.openManualAdjustmentModal;});
   await host.locator('[data-emie-action="click:points-manual-adjust"]').click();

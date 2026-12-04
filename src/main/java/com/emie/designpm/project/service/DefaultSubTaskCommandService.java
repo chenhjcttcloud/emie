@@ -50,14 +50,12 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
     private final UserService userService;
     private final ProductCategoryRepository productCategoryRepository;
     private final IpOptionRepository ipOptionRepository;
-    private final SystemConfigRepository systemConfigRepository;
     private final SyncQueueService syncQueueService;
     private final FileArchiveService fileArchiveService;
     private final ProjectAccessService projectAccessService;
     private final NotificationWorkflowService notificationWorkflowService;
     private final SubTaskInputValidator inputValidator;
     private PointsService pointsService;
-    private DesignerMarketEligibilityRepository marketEligibilityRepository;
     private TaskWithdrawalRepository taskWithdrawalRepository;
     private PointAdjustmentLedgerRepository pointAdjustmentLedgerRepository;
     private PointLedgerRepository pointLedgerRepository;
@@ -93,7 +91,6 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
         this.userService = userService;
         this.productCategoryRepository = productCategoryRepository;
         this.ipOptionRepository = ipOptionRepository;
-        this.systemConfigRepository = systemConfigRepository;
         this.syncQueueService = syncQueueService;
         this.fileArchiveService = fileArchiveService;
         this.projectAccessService = projectAccessService;
@@ -141,7 +138,6 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
 
     @Autowired(required = false)
     void setMarketEligibilityRepository(DesignerMarketEligibilityRepository repository) {
-        this.marketEligibilityRepository = repository;
         this.inputValidator.setMarketEligibilityRepository(repository);
     }
 
@@ -696,23 +692,6 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
         return saved;
     }
 
-    private int positiveIntConfig(String key, int fallback) {
-        return systemConfigRepository
-                .findByConfigKey(key)
-                .map(SystemConfig::getConfigValue)
-                .map(String::trim)
-                .filter(value -> !value.isEmpty())
-                .map(value -> {
-                    try {
-                        return Integer.parseInt(value);
-                    } catch (NumberFormatException ignored) {
-                        return fallback;
-                    }
-                })
-                .filter(value -> value > 0)
-                .orElse(fallback);
-    }
-
     @Transactional
     public Project withdrawMarketTask(Long projectId, Long taskId, Map<String, Object> body) {
         Project p = projectRepository.findByIdForUpdate(projectId).orElseThrow(() -> new RuntimeException("项目不存在"));
@@ -735,7 +714,7 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
         return projectRepository.saveAndFlush(p);
     }
 
-    /** 设计师退单：接单后一小时内免费，超时按任务基础分及累计退单次数比例扣分。 */
+    /** 负责人退单：保留审计记录并释放任务，不调整积分或接单资格。 */
     @Transactional
     public Project withdrawAcceptedTask(Long projectId, Long taskId, Map<String, Object> body) {
         Project p = lockProject(projectId);
@@ -748,54 +727,14 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime claimed = task.getClaimedAt() == null ? now : task.getClaimedAt();
         long elapsed = Math.max(0, java.time.Duration.between(claimed, now).toMinutes());
-        // 行锁读取市场资格，防同一设计师并发退单时 violation_count 读改写丢失更新。
-        // 非设计师任务不涉及市场资格：不读取也不更新资格违规（P2-4）。
-        DesignerMarketEligibility eligibility = !"designer".equals(task.getAssigneeRole())
-                        || marketEligibilityRepository == null
-                ? null
-                : marketEligibilityRepository.findByUserIdForUpdate(userId).orElseGet(() -> {
-                    DesignerMarketEligibility x = new DesignerMarketEligibility();
-                    x.setUserId(userId);
-                    return x;
-                });
-        int previous = eligibility == null
-                ? 0
-                : Optional.ofNullable(eligibility.getViolationCount()).orElse(0);
-        long freeMinutes = positiveLongConfig("points.withdrawal.free_minutes", 60);
-        int suspendCount = positiveIntConfig("points.withdrawal.suspend_count", 3);
-        double perWithdrawalRate = boundedDoubleConfig("points.withdrawal.penalty_rate", 10d) / 100d;
-        int suspendDays = positiveIntConfig("points.withdrawal.suspend_days", 7);
-        double ratio = elapsed <= freeMinutes ? 0d : Math.min(1d, perWithdrawalRate * (previous + 1));
-        double base = Optional.ofNullable(task.getBasePointSnapshot()).orElse(0d);
-        int penalty = (int) Math.ceil(base * ratio);
-        // 积分仅面向设计师任务：供应链等其它负责人类型的退单不扣分（P2-3），事件 penaltyPoints=0、reason 走免罚文案。
-        if (!"designer".equals(task.getAssigneeRole())) penalty = 0;
         TaskWithdrawal event = new TaskWithdrawal();
         event.setSubTaskId(taskId);
         event.setUserId(userId);
         event.setElapsedMinutes(elapsed);
-        event.setPenaltyRatio(ratio);
-        event.setPenaltyPoints(penalty);
-        event.setReason(penalty <= 0 ? "接单1小时内退单（免罚）" : "接单超1小时退单，按累计次数比例扣分");
+        event.setPenaltyRatio(0d);
+        event.setPenaltyPoints(0);
+        event.setReason("负责人退单");
         taskWithdrawalRepository.save(event);
-        // 积分仅面向设计师任务：penalty 已对非设计师置 0，仅设计师任务可能产生积分扣减（调账），退单一律记录。
-        if (penalty > 0 && pointAdjustmentLedgerRepository != null) {
-            PointAdjustmentLedger adjustment = new PointAdjustmentLedger();
-            adjustment.setUserId(userId);
-            adjustment.setSourceType("TASK_WITHDRAWAL");
-            adjustment.setSourceId(event.getId());
-            adjustment.setPoints(-penalty);
-            adjustment.setReason(event.getReason());
-            adjustment.setCreatedBy(userId);
-            pointAdjustmentLedgerRepository.save(adjustment);
-        }
-        if (eligibility != null) {
-            eligibility.setViolationCount(previous + 1);
-            eligibility.setReason("退单累计" + (previous + 1) + "次");
-            if (previous + 1 >= suspendCount) eligibility.setSuspendedUntil(now.plusDays(suspendDays));
-            eligibility.setUpdatedBy(userId);
-            marketEligibilityRepository.save(eligibility);
-        }
         task.setDesignerId(null);
         task.setDesignerName(null);
         task.setClaimedAt(null);
@@ -803,12 +742,10 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
         task.setAllocationStatus("market_open");
         Map<String, Object> after = snapshotSubTask(task);
         after.put("withdrawalId", event.getId());
-        after.put("penaltyPoints", penalty);
-        after.put("penaltyRatio", ratio);
         logTaskChange(
                 p,
                 task,
-                "设计师退单：" + task.getName() + "，扣分" + penalty,
+                "负责人退单：" + task.getName(),
                 String.valueOf(body.getOrDefault("currentUser", userId)),
                 "designer",
                 before,
@@ -839,36 +776,6 @@ public class DefaultSubTaskCommandService implements SubTaskCommandService {
                 before,
                 snapshotSubTask(task));
         return projectRepository.saveAndFlush(p);
-    }
-
-    private long positiveLongConfig(String key, long fallback) {
-        try {
-            return Math.max(
-                    0,
-                    Long.parseLong(systemConfigRepository
-                            .findByConfigKey(key)
-                            .map(SystemConfig::getConfigValue)
-                            .orElse(String.valueOf(fallback))
-                            .trim()));
-        } catch (Exception e) {
-            return fallback;
-        }
-    }
-
-    private double boundedDoubleConfig(String key, double fallback) {
-        try {
-            return Math.min(
-                    100d,
-                    Math.max(
-                            0d,
-                            Double.parseDouble(systemConfigRepository
-                                    .findByConfigKey(key)
-                                    .map(SystemConfig::getConfigValue)
-                                    .orElse(String.valueOf(fallback))
-                                    .trim())));
-        } catch (Exception e) {
-            return fallback;
-        }
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)

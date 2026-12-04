@@ -664,7 +664,7 @@ function canWithdrawAcceptedTask(task, { readOnly = false } = {}) {
 }
 
 async function withdrawAcceptedTask(pid, tid) {
-  if (!await EMIE.actions.showSystemConfirm('确认退单？接单后1小时内退单免扣分，超过1小时将按累计退单次数比例扣分。')) return;
+  if (!await EMIE.actions.showSystemConfirm('确认退单？退单后将释放当前负责人，任务返回接单市场。')) return;
   try {
     await apiPost(`/projects/${pid}/tasks/${tid}/withdraw`, {});
     closeM('publishedSubTaskDetailModal');

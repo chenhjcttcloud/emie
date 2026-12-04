@@ -198,7 +198,7 @@ public class ProjectTaskController {
         }
     }
 
-    /** 设计师退单（接单后一小时内免罚，超时按比例扣分）。 */
+    /** 当前负责人退单，释放任务并保留审计记录。 */
     @PostMapping("/{projectId}/tasks/{taskId}/withdraw")
     public ResponseEntity<?> withdrawAcceptedTask(
             @PathVariable Long projectId,
