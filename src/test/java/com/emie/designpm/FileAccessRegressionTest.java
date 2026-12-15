@@ -298,6 +298,32 @@ class FileAccessRegressionTest {
     }
 
     @Test
+    void onlySubtaskUploadsAllowFilesThrough500Mb(@TempDir Path tempDir) {
+        FileController controller = uploadController(tempDir);
+        var request = new MockHttpServletRequest();
+        request.setAttribute("authSession", new AuthSession("designer-1", "designer", "设计师"));
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.getOriginalFilename()).thenReturn("delivery.zip");
+        long mb = 1024L * 1024;
+        when(file.getSize()).thenReturn(200 * mb);
+        assertEquals(200, controller.uploadFile(file, request).getStatusCode().value());
+        when(file.getSize()).thenReturn(200 * mb + 1);
+        assertEquals(413, controller.uploadFile(file, request).getStatusCode().value());
+        assertEquals(
+                200, controller.uploadSubtaskFile(file, request).getStatusCode().value());
+        when(file.getSize()).thenReturn(500 * mb);
+        assertEquals(
+                200, controller.uploadSubtaskFile(file, request).getStatusCode().value());
+        when(file.getSize()).thenReturn(500 * mb + 1);
+        assertEquals(
+                413, controller.uploadSubtaskFile(file, request).getStatusCode().value());
+        when(file.getSize()).thenReturn(300 * mb);
+        when(file.getOriginalFilename()).thenReturn("delivery.exe");
+        assertEquals(
+                400, controller.uploadSubtaskFile(file, request).getStatusCode().value());
+    }
+
+    @Test
     void oversizedUploadsReleasePermitForSubsequentUploads(@TempDir Path tempDir) {
         resetUploadSlots();
         FileController controller = uploadController(tempDir);

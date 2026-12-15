@@ -65,7 +65,7 @@ await page.route('**/api/**', async route => {
   if (url.pathname === '/api/auth/permissions') {
     return fulfill({ permissions: ['page.dashboard.view', 'project.detail.view', 'subtask.view'] });
   }
-  if (url.pathname === '/api/files/upload' && request.method() === 'POST') {
+  if (url.pathname === '/api/files/subtask/upload' && request.method() === 'POST') {
     const name = request.postDataBuffer()?.toString('latin1').match(/filename="([^"]+)"/)?.[1] || 'replacement.png';
     const result = { ...image(name), storedName: `ui-correction-upload-${uploads.length + 1}.png` };
     result.url = '/api/files/download/' + result.storedName;
@@ -139,6 +139,7 @@ async function replaceImage(view, fileName, summary) {
   assert.match(await form().innerText(), /企划确认前可多次更正/);
   assert.match(await form().innerText(), /设计师交付成果/);
   assert.doesNotMatch(await form().innerText(), /交付参考图/);
+  assert.equal(await form().locator('.upload-hint').filter({ hasText: '500MB' }).count(), 2);
   await form().locator('[data-emie-action="click:upload-remove-file"][data-list-key="deliverImage"]').click();
   assert.equal(await form().locator('#deliverImageList img').count(), 0, '误传图已从本次成果移除');
   await form().locator('#correctDeliverImageInput').setInputFiles({ name: fileName, mimeType: 'image/png', buffer: imageBytes });

@@ -164,6 +164,17 @@ public class FileController {
     @PostMapping("/upload")
     public ResponseEntity<Map<String, Object>> uploadFile(
             @RequestParam("file") MultipartFile file, HttpServletRequest request) {
+        return uploadWithLimit(file, request, 200);
+    }
+
+    @PostMapping("/subtask/upload")
+    public ResponseEntity<Map<String, Object>> uploadSubtaskFile(
+            @RequestParam("file") MultipartFile file, HttpServletRequest request) {
+        return uploadWithLimit(file, request, 500);
+    }
+
+    private ResponseEntity<Map<String, Object>> uploadWithLimit(
+            MultipartFile file, HttpServletRequest request, int maxMb) {
         boolean acquired = false;
         try {
             acquired = UPLOAD_SLOTS.tryAcquire(30, TimeUnit.SECONDS);
@@ -179,9 +190,8 @@ public class FileController {
                 return ResponseEntity.badRequest().body(Map.of("error", "文件为空"));
             }
             AuthSession session = (AuthSession) request.getAttribute("authSession");
-            long maxBytes = 200L * 1024 * 1024;
-            if (file.getSize() > maxBytes) {
-                return ResponseEntity.status(413).body(Map.of("error", "文件超过当前角色允许的大小限制"));
+            if (file.getSize() > maxMb * 1024L * 1024) {
+                return ResponseEntity.status(413).body(Map.of("error", "单个文件不能超过 " + maxMb + "MB"));
             }
             String originalName = file.getOriginalFilename();
             if (originalName == null || !SecurityUtil.isValidAttachmentFile(originalName)) {

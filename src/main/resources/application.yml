@@ -41,8 +41,9 @@ spring:
   servlet:
     multipart:
       enabled: true
-      max-file-size: 200MB
-      max-request-size: 200MB
+      # 子任务允许单文件 500MB，另留 1MB 给 multipart 表单头和边界。其他入口在各自接口限额。
+      max-file-size: 500MB
+      max-request-size: 501MB
   jackson:
     serialization:
       write-dates-as-timestamps: false

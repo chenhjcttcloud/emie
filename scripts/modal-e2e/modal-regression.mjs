@@ -712,6 +712,22 @@ async function runPointRuleChecks(page) {
   }, rules);
   const reject = page.locator('#taskRejectModal');
   await reject.locator('#rejectDeadline[data-date-picker-ready="1"]').waitFor();
+  assert.equal(await reject.locator('.upload-hint').filter({ hasText: '500MB' }).count(), 2);
+  const pendingNotice = await page.evaluate(async () => {
+    const { actions, projectState } = window.EMIE;
+    const originalAlert = actions.showSystemAlert;
+    let notice = '';
+    try {
+      actions.showSystemAlert = message => { notice = message; };
+      projectState.uploadingCount++;
+      await actions.submitTaskReject(101, 201);
+      return notice;
+    } finally {
+      projectState.uploadingCount--;
+      actions.showSystemAlert = originalAlert;
+    }
+  });
+  assert.match(pendingNotice, /请等待上传完成/, '驳回时应等待附件上传完成');
   const rejectRules = reject.locator('[data-reject-point-rules]');
   assert.equal(await reject.locator('[name="rejectWithPoints"]:checked').inputValue(), 'false');
   assert.equal(await rejectRules.isVisible(), false, '默认选否并隐藏积分规则');

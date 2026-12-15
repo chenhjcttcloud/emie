@@ -1146,6 +1146,7 @@ function updateRejectDeadlineLabel(input) {
 }
 
 async function submitTaskReject(pid, tid) {
+  if (EMIE.projectState.uploadingCount > 0) { window.EMIE.actions.showSystemAlert('文件正在上传中，请等待上传完成'); return; }
   const modal = document.getElementById('taskRejectModal');
   const comments = document.getElementById('rejectComments')?.value || '';
   const requiredCompletionDate = document.getElementById('rejectDeadline')?.value || '';

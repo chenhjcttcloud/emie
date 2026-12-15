@@ -15,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api/project-import")
 public class ProjectImportController {
+    private static final long MAX_WORKBOOK_BYTES = 200L * 1024 * 1024;
     private final ProjectExcelImportService importService;
 
     public ProjectImportController(ProjectExcelImportService importService) {
@@ -26,6 +27,8 @@ public class ProjectImportController {
             throws Exception {
         if (!AuthSessions.isAdmin(request))
             return ResponseEntity.status(403).body(java.util.Map.of("error", "仅管理员可导入项目"));
+        if (file.getSize() > MAX_WORKBOOK_BYTES)
+            return ResponseEntity.status(413).body(java.util.Map.of("error", "导入文件不能超过 200MB"));
         try (var input = file.getInputStream()) {
             return ResponseEntity.ok(importService.preview(input));
         }
@@ -36,6 +39,8 @@ public class ProjectImportController {
             throws Exception {
         if (!AuthSessions.isAdmin(request))
             return ResponseEntity.status(403).body(java.util.Map.of("error", "仅管理员可导入项目"));
+        if (file.getSize() > MAX_WORKBOOK_BYTES)
+            return ResponseEntity.status(413).body(java.util.Map.of("error", "导入文件不能超过 200MB"));
         AuthSession session = (AuthSession) request.getAttribute("authSession");
         ProjectExcelImportService.ImportResult result;
         try (var input = file.getInputStream()) {

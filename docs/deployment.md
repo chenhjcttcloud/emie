@@ -189,3 +189,9 @@ docker compose up -d --build
 新增服务端环境变量 `GROWTH_OS_BASE_URL`、`GROWTH_OS_SCORE_TOKEN`，由主 Compose 和测试 Compose 传入。生产地址必须为 HTTPS 根地址，令牌单独保管，不进入前端、Git 或日志。未配置时保留原手工评分；已配置后异常明确提示，不自动回退手工录入。
 
 `GROWTH_OS_ALLOW_LOCAL_HTTP` 只在 dev/local profile 生效，本地隔离测试可允许 `growth-os` 容器别名；生产配置固定不允许该别名 HTTP。本次没有数据库迁移。标准原子发布从 `<DEPLOY_DIR>/.growth-os.env` 读取两项连接变量：文件须为 root 拥有、0600 普通文件，仅允许上述两个 KEY=value；拒绝重复、未知变量及非法值，完整校验后仅注入新候选容器，并强制关闭本地 HTTP。失败回滚沿用旧容器原配置；只改 Compose 不能影响该发布路径。评分使用、旧记录留存和接口见 [成长周报评分接入](growth-os-scores.md)。
+
+## 子任务文件上传
+
+子任务通过 `POST /api/files/subtask/upload` 逐个上传文件。应用允许单文件 500 MB，完整 multipart 请求上限为 501 MB，包含表单头和边界。普通上传和项目 Excel 导入各保留 200 MB 单文件上限。
+
+生产 OpenResty 站点的 `proxy/subtask-upload.conf` 使用精确匹配 `location = /api/files/subtask/upload`，设置 `client_max_body_size 501m`。仅该位置使用大文件限额，默认代理保持 200m。更换上游时需一并核对该位置的转发地址和请求头。变更前备份站点代理配置，通过 `nginx -t` 后平滑重载。回退时移出这份专用配置，再检查语法并平滑重载，保留原站点其他配置。

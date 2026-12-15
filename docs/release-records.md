@@ -2378,3 +2378,8 @@
 - 独立外网preflight检查通过：[探测报告](https://check-host.net/check-report/5d08b952k3a3)。
 - 独立外网post-release检查通过：[探测报告](https://check-host.net/check-report/5d08d6d0k52a)。
 - 私密验证与发布日志在本工作树 `.codex-build/release-integration/`、`.codex-build/release-logs/material-workflows-1.21.1-publish.log`，不提交凭据、会话或运行数据。本记录随后仅文档同步两个仓库，生产继续运行上述业务提交，不因记录更新再次发布。
+
+## 2026-12-15 子任务单文件 500 MB（1.21.2 发布准备）
+
+- 本次只整合子任务上传、大小提示、驳回等待保护、普通上传与项目导入原限额保护及相应测试。没有数据库迁移。两仓库基线为 `7c956b70e435727728e759077d9ef1e6aca44f9b`。
+- 生产预检确认当前版本 1.21.1，运行提交 `024d777715bae305aa82074157613eeb171b1421`，应用健康，外网双节点可达。站点默认代理限制 200m，计划只为子任务上传设置 501m。

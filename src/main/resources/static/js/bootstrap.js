@@ -1,4 +1,4 @@
-import './core-runtime.js?v=330';
+import './core-runtime.js?v=331';
 import './event-runtime.js?v=270';
 import './core-auth.js?v=429';
 import './core-identity.js?v=499';
@@ -14,11 +14,11 @@ import './dashboard-designer.js?v=620';
 import './dashboard.js?v=219';
 import './material-market.js?v=164';
 import './image-library.js?v=117';
-import './project-uploads.js?v=503';
+import './project-uploads.js?v=504';
 import './project-form.js?v=459';
 import './project-detail.js?v=688';
 import './project-file-picker.js?v=1';
-import './project-tasks.js?v=712';
+import './project-tasks.js?v=713';
 import './project-sharing.js?v=264';
 import './projects.js?v=148';
 // 管理模块只在进入对应页面时下载；保留原有版本号作为缓存边界。

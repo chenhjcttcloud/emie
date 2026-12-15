@@ -529,7 +529,7 @@ function removeProgress(progId) {
   if (el) el.remove();
 }
 
-async function handleFileUpload(input, list, maxCount, typeLabel, isImage) {
+async function handleFileUpload(input, list, maxCount, typeLabel, isImage, sourceInput = input) {
   const files = input?.files || input || [];
   const pendingCount = list._pendingUploadCount || 0;
   if (list.length + pendingCount + files.length > maxCount) {
@@ -538,20 +538,18 @@ async function handleFileUpload(input, list, maxCount, typeLabel, isImage) {
     return;
   }
   list._pendingUploadCount = pendingCount + files.length;
-  const maxBytes = 200 * 1024 * 1024;
   const blocked = ['.sql', '.sh', '.bat', '.cmd', '.exe', '.dll', '.so', '.jar', '.war', '.php', '.asp', '.jsp', '.py', '.vbs', '.ps1', '.msi', '.reg', '.scr'];
 
   for (const f of files) {
     try {
       const ext = '.' + f.name.split('.').pop()?.toLowerCase();
       if (blocked.includes(ext)) { window.EMIE.actions.showSystemAlert('不允许上传 ' + ext + ' 文件'); continue; }
-      if (f.size > maxBytes) { window.EMIE.actions.showSystemAlert('文件 ' + f.name + ' 超过大小限制'); continue; }
 
       const containerId = resolveFileListContext(list, isImage).containerId;
       const barId = showProgressBar(containerId, f.name);
       EMIE.projectState.uploadingCount++;
       try {
-        const result = await uploadFile(f, (pct) => updateProgress(barId, pct));
+        const result = await uploadFile(f, (pct) => updateProgress(barId, pct), sourceInput);
         // 上传成功后先用本地 Blob 立即预览，避免再次请求受保护下载接口时因浏览器原生 img 无法附加 token 而裂图。
         list.push({ name: result.name, url: result.url, size: result.size, storedName: result.storedName, previewUrl: URL.createObjectURL(f) });
         renderFileList(list, typeLabel);
@@ -673,6 +671,8 @@ function handleUploadDrop(input, files) {
     editProjectAttachmentInput: [EMIE.projectState.editProjectAttachments, 5, '编辑项目附件', false],
     deliverImageInput: [EMIE.projectState.deliverImages, 6, '交付成果图片', true],
     deliverAttachmentInput: [EMIE.projectState.deliverAttachments, 5, '交付附件', false],
+    correctDeliverImageInput: [EMIE.projectState.deliverImages, 6, '交付成果图片', true],
+    correctDeliverAttachmentInput: [EMIE.projectState.deliverAttachments, 5, '交付附件', false],
     rejectImageInput: [EMIE.projectState.rejectionImages, 6, '驳回参考图', true],
     rejectAttachmentInput: [EMIE.projectState.rejectionAttachments, 5, '驳回附件', false],
     changeBonusImageInput: [EMIE.projectState.changeBonusImages, 6, '修改参考图', true],
@@ -680,7 +680,7 @@ function handleUploadDrop(input, files) {
     materialRefImageInput: [EMIE.projectState.materialRefImages, 6, '参考图片', true],
     materialAttachmentInput: [EMIE.projectState.materialAttachments, 5, '附件', false],
   }[id];
-  if (config) handleFileUpload(files, ...config);
+  if (config) handleFileUpload(files, ...config, input);
 }
 
 document.addEventListener('dragover', event => {

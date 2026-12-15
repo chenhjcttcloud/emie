@@ -5,6 +5,12 @@ EMIE.fileAccept = Object.freeze({
   reference: 'image/*',
   attachment: '.ai,.step,.stp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,image/*'
 });
+// 设计/送审需求与子任务共用交付处理函数，按文件框所属的操作区分上传入口。
+const standardUpload = Object.freeze({ maxMB: 200, url: '/api/files/upload' });
+const subtaskUpload = Object.freeze({ maxMB: 500, url: '/api/files/subtask/upload' });
+function uploadPolicyFor(input) {
+  return input?.dataset?.emieAction?.startsWith('change:task-') ? subtaskUpload : standardUpload;
+}
 EMIE.installUploadHints = EMIE.installUploadHints || function installUploadHints(root = document) {
   root.querySelectorAll?.('.upload-area').forEach(area => {
     if (area.querySelector('.upload-hint')) return;
@@ -12,9 +18,10 @@ EMIE.installUploadHints = EMIE.installUploadHints || function installUploadHints
     if (!input) return;
     const hint = document.createElement('div');
     hint.className = 'upload-hint';
+    const { maxMB } = uploadPolicyFor(input);
     hint.textContent = input.accept === EMIE.fileAccept.reference
-      ? '支持 JPG、PNG、GIF、BMP、WebP；最多 6 张，单个文件不超过 200MB'
-      : '支持 AI、STEP、STP、PDF、Office、TXT、CSV、ZIP、RAR、7Z 及图片；单个文件不超过 200MB';
+      ? `支持 JPG、PNG、GIF、BMP、WebP；最多 6 张，单个文件不超过 ${maxMB}MB`
+      : `支持 AI、STEP、STP、PDF、Office、TXT、CSV、ZIP、RAR、7Z 及图片；单个文件不超过 ${maxMB}MB`;
     area.appendChild(hint);
   });
 };
@@ -226,18 +233,17 @@ async function apiPost(url, data) {
 }
 
 // 文件上传（XMLHttpRequest 流式上传，支持进度条）
-async function uploadFile(file, onProgress) {
-  // 客户端前置检查：限制 200MB
-  const MAX_BYTES = 200 * 1024 * 1024;
-  if (file.size > MAX_BYTES) {
-    return Promise.reject(new Error('文件大小超过限制（最大 200MB），当前文件 ' + (file.size / 1024 / 1024).toFixed(1) + 'MB'));
+async function uploadFile(file, onProgress, sourceInput) {
+  const { maxMB, url } = uploadPolicyFor(sourceInput);
+  if (file.size > maxMB * 1024 * 1024) {
+    throw new Error(`文件大小超过限制（最大 ${maxMB}MB），当前文件 ${(file.size / 1024 / 1024).toFixed(1)}MB`);
   }
   const session = currentApiSession();
   return new Promise((resolve, reject) => {
     const fd = new FormData();
     fd.append('file', file);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/files/upload', true);
+    xhr.open('POST', url, true);
     if (session.token) xhr.setRequestHeader('X-Auth-Token', session.token);
     xhr.upload.onprogress = function(e) {
       if (e.lengthComputable && onProgress && session === currentApiSession()) {
